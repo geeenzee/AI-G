@@ -1,0 +1,18 @@
+# Gradle / build
+.gradle/
+app/build/
+build/
+*.apk
+*.aab
+output/
+local.properties
+# Signing - JANGAN diupload ke GitHub (keystore tetap di lokal saja,
+# supaya APK dari Releases tetap bisa install timpa)
+*.keystore
+*.jks
+# Catatan internal
+BUILD-NOTES.md
+# OS / editor
+.DS_Store
+.idea/
+*.iml

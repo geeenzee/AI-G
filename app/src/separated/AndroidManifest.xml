@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Separated flavor only: each Google tab runs in its own process
+         with its own WebView data directory suffix (see MuseWebApp),
+         so Flow and Gemini can use different Google accounts. -->
+    <application android:name=".MuseWebApp">
+        <activity
+            android:name=".MuseActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false" />
+        <activity
+            android:name=".FlowActivity"
+            android:process=":flow"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false" />
+        <activity
+            android:name=".GoogleActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false" />
+        <activity
+            android:name=".GeminiActivity"
+            android:process=":gemini"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false" />
+        <!-- v1.4: Grok / Dola from the workspace "+ SITE" catalog.
+             Main process, like Google — no own process/suffix. -->
+        <activity
+            android:name=".GrokActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false" />
+        <activity
+            android:name=".DolaActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false" />
+    </application>
+
+</manifest>

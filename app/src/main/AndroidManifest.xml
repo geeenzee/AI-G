@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- v1.6.6: lets the app ask the system for the "install unknown
+         apps" permission so an APK from the in-app downloads list can
+         be installed via the system installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.MuseWeb"
+        android:usesCleartextTraffic="false">
+        <!-- v1.5: LoginActivity is the LAUNCHER — Google login screen
+             (or "Lanjutkan sebagai ..." for a saved profile). It
+             starts MainActivity once a profile is active. -->
+        <activity
+            android:name=".LoginActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="true"
+            android:launchMode="singleTask">
+        </activity>
+        <!-- v1.4.2: account 2/3 of every site — each in its OWN process
+             with its own WebView data directory suffix (see MuseWebApp),
+             so e.g. Muse AI 2 is a genuinely separate Muse login from
+             Muse AI 1. Account 1 always lives in the main process. -->
+        <activity android:name=".Muse2Activity" android:process=":muse2" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Muse3Activity" android:process=":muse3" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Flow2Activity" android:process=":flow2" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Flow3Activity" android:process=":flow3" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Gemini2Activity" android:process=":gemini2" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Gemini3Activity" android:process=":gemini3" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Google2Activity" android:process=":google2" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Google3Activity" android:process=":google3" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Grok2Activity" android:process=":grok2" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Grok3Activity" android:process=":grok3" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Dola2Activity" android:process=":dola2" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Dola3Activity" android:process=":dola3" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+
+        <!-- v1.6.6: FileProvider for the in-app downloads list — the
+             system installer / viewer opens files from Downloads /
+             "AI G" through this content URI (never a file:// URI,
+             which Android 7+ refuses to share). Only that folder is
+             exposed; the authority is per-flavor via ${applicationId}. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+
+</manifest>

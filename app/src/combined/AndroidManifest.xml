@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Combined flavor only: use MuseWebApp so each account process
+         gets its own WebView data directory suffix (v1.4.2). Without
+         this, account 2/3 would share the main process cookie jar. -->
+    <application android:name=".MuseWebApp" />
+
+</manifest>

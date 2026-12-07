@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  AI G v1.7.1 — "Zee 3D" viewer (local asset page, never loaded from the network).
+  Renders the bundled chibi Zee GLB with Three.js r147 (UMD builds, also local).
+
+  v1.7.1 — the v1.7.0 avatar was INVISIBLE on the user's Poco F7
+  (toggle ON, both quick fixes tried): the GLB never loaded in the
+  on-device WebView and a transparent overlay with a failed load is
+  invisible. Two fixes: (1) the GLB bytes now come from JAVA via the
+  ZeeBridge @JavascriptInterface (base64 in 255 KiB chunks,
+  reassembled here into an ArrayBuffer and fed to
+  THREE.GLTFLoader.parse) — the page never fetches the .glb by URL
+  any more (the old URL load is kept only as a last resort when the
+  bridge is absent); (2) a VISIBLE 2D FALLBACK: if the 3D model has
+  not loaded within 10 s, or loading errors, or WebGL is unavailable,
+  the canvas is hidden and the bundled 2D chibi image
+  (zee-chibi-2d.png, also fed through the bridge as a data URL) is
+  shown in the same box instead. The avatar must NEVER be invisible
+  again. Logs (forwarded to Logcat tag Zee3D by the Java console
+  bridge): ZEE_3D_OK, ZEE_2D_FALLBACK <reason>, ZEE_LOAD_ERROR.
+
+  v1.7.4 — WALKING ZEE: the bundled GLB is now the rigged v1 model
+  (zee-rigged-walk.glb, 16-bone armature, "WalkCycle" animation,
+  ORIGINAL painted face — the user picked v1 because its walk looks
+  the most natural, and asked for NO expressive face). The walk
+  plays on a THREE.AnimationMixer loop, so her legs really move.
+  The old static zee-chibi.glb is gone from assets. The slow idle
+  auto-spin was removed — she walks in place now, spinning while
+  walking looked wrong; tap reactions (hop/spin/tilt) still work.
+  Logs ZEE_WALK_OK <clip> <duration>s when the cycle starts.
+
+  v1.7.5 — SHE REALLY TRAVELS (user feedback on v1.7.4: "Zee walks
+  in place (treadmill), the box just glides/shifts every few seconds
+  — NOT what I want. Her screen position must move BECAUSE she is
+  walking."). The bundled GLB is now the v5 rig
+  (zee-rigged-walk-v5.glb, same 16-bone armature, ORIGINAL painted
+  face untouched, no expressions) with the "WalkTravel" clip:
+  20 s seamlessly loopable — walk forward 4 cycles (0.50 m per
+  2 s cycle, 0.25 m/s, 2.0 m per leg) → turn in place 180° over
+  2 s → walk back 4 cycles → turn 180° again, end state = start
+  state. The original in-place "WalkCycle" is still in the file
+  as a fallback if WalkTravel is ever missing. The page played
+  WalkTravel and pinned the Root bone in the box with a
+  camera-follow servo; Java moved the BOX continuously on the same
+  20 s profile (8 s out, 2 s turn, 8 s back, 2 s turn) at the speed
+  the page measured from the clip. Logs ZEE_WALK_OK WalkTravel
+  20.00s and ZEE_WALK_SPEED <dp/s>.
+
+  v1.7.6 — FREE ROAMING (user feedback on v1.7.5, 2026-12-06:
+  "kadang jalan ditempat, dan dia cuman di situ2 aja kanan kirinya.
+  Ga bisa dibuat lebih bebas? Entah ke bawah gitu jalannya ke atas,
+  muter dll" — sometimes walks in place, only stays left-right).
+  She now roams the WHOLE screen in 2D: right, left, UP, DOWN and
+  diagonally, turning around, wandering to random spots, pausing
+  briefly, walking again. Java (Zee3D.java) drives the box with a
+  roam state machine (WALK -> SETTLE -> TURN -> PAUSE -> WALK);
+  the page only renders.
+  WHY WalkCycle, not WalkTravel, for the legs: WalkTravel's profile
+  is baked and FIXED — 8 s straight legs, 180° turns only at
+  t=8-10 and t=18-20, no pauses, one axis. It cannot do "a new
+  random destination every few seconds, turn to an arbitrary
+  heading, pause 1-3 s". Verified headlessly against the shipped
+  GLB: WalkCycle's leg motion IS the same gait as WalkTravel's
+  legs (max joint difference 0.05 rad over the first leg), and the
+  box speed is still MEASURED from WalkTravel's Root track
+  (2.00 model units / 8 s), so the feet still match the box speed
+  — she walks forward in the direction she faces, never slides
+  sideways. The facing comes from group.rotation.y, eased toward
+  the heading Java asks for (window.zeeHeading, degrees: 0=right,
+  90=down, 180=left, 270=up); down = front view (she walks toward
+  the viewer), up = back view (she walks away), diagonals are
+  three-quarter views. While standing (SETTLE/TURN/PAUSE) the legs
+  crossfade to the standing pose (WalkCycle at t=0, both feet
+  together) instead of freezing mid-stride, so a pause reads as
+  standing, not as walking in place. There is NO "Idle" state or
+  label anywhere in this page or in Java: the small "Zee / Idle"
+  chip the user saw at the top of the video is Muse's own agent
+  status UI inside the Muse web page, not AI G — AI G cannot
+  remove it. What v1.7.6 does fix from that video: (a) no more
+  walking in place at a screen edge — destinations are always
+  picked inside the bounds with a margin, so she turns around
+  BEFORE reaching an edge instead of clamping against it;
+  (b) no more blank box while the model (re)loads — the 2D image
+  is shown as a "poster" from page start until the 3D model is
+  ready, and Java reloads the page automatically if the WebView
+  renderer process dies (onRenderProcessGone), then re-syncs the
+  heading/walk state when the model reports ready again.
+  Logs ZEE_WALK_OK WalkCycle 2.04s and ZEE_WALK_SPEED <dp/s>.
+-->
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%;
+               overflow: hidden; background: transparent; }
+  canvas { display: block; }
+  #fallback2d {
+    display: block; position: absolute; left: 0; top: 0;
+    width: 100%; height: 100%;
+    object-fit: contain; background: transparent;
+    animation: zeeBob 2.4s ease-in-out infinite;
+    transform-origin: 50% 90%;
+  }
+  @keyframes zeeBob {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-4%); }
+  }
+  @keyframes zeeHop {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-26%); }
+  }
+  @keyframes zeeSpin {
+    from { transform: rotateY(0deg); }
+    to   { transform: rotateY(360deg); }
+  }
+  @keyframes zeeTilt {
+    0%, 100% { transform: rotate(0deg); }
+    25%      { transform: rotate(-9deg); }
+    75%      { transform: rotate(9deg); }
+  }
+  .zeeHop  { animation: zeeHop 0.55s ease-in-out !important; }
+  .zeeSpin { animation: zeeSpin 1.1s ease-in-out !important; }
+  .zeeTilt { animation: zeeTilt 0.8s ease-in-out !important; }
+</style>
+</head>
+<body>
+<img id="fallback2d" alt="Zee">
+<script src="three.min.js"></script>
+<script src="GLTFLoader.js"></script>
+<script>
+(function () {
+  var paused = false;
+  var rafId = null;
+  var fallbackShown = false;
+  var modelLoaded = false;
+  var mode2d = false;
+  var img = document.getElementById('fallback2d');
+
+  // v1.7.6 — the 2D image is the "poster": shown from page start so
+  // the box is never blank while the 3D model (re)loads, hidden the
+  // moment the model is ready. It is position:absolute over the same
+  // area as the canvas (which paints above it, transparent where the
+  // model is not), so it only shows through while the canvas is empty.
+  try {
+    if (window.ZeeBridge && ZeeBridge.getFallbackPngBase64) {
+      img.src = 'data:image/png;base64,' + ZeeBridge.getFallbackPngBase64();
+    } else {
+      img.src = 'zee-chibi-2d.png';
+    }
+  } catch (e) {
+    img.src = 'zee-chibi-2d.png';
+  }
+
+  // ---- 2D fallback -------------------------------------------------------
+  function showFallback(reason) {
+    if (fallbackShown) return;
+    fallbackShown = true;
+    mode2d = true;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    var canvas = document.querySelector('canvas');
+    if (canvas) canvas.style.display = 'none';
+    // The poster image is already showing (set at page start); make
+    // sure it is visible even if the model load hid it earlier.
+    img.style.display = 'block';
+    console.log('ZEE_2D_FALLBACK ' + reason);
+    // Keep the 2D avatar lively: an occasional spin on its own.
+    setInterval(function () {
+      if (!paused && mode2d) react2d('spin');
+    }, 17000);
+  }
+
+  // 10 s watchdog: no 3D model yet -> stay on the 2D fallback, never blank.
+  setTimeout(function () {
+    if (!modelLoaded && !fallbackShown) showFallback('timeout-10s');
+  }, 10000);
+
+  function react2d(type) {
+    if (!mode2d) return;
+    var cls = type === 'hop' ? 'zeeHop' : (type === 'spin' ? 'zeeSpin' : 'zeeTilt');
+    img.classList.remove('zeeHop', 'zeeSpin', 'zeeTilt');
+    void img.offsetWidth; // restart the animation
+    img.classList.add(cls);
+    var clear = function () { img.classList.remove(cls); };
+    img.addEventListener('animationend', clear, { once: true });
+    setTimeout(clear, 1300); // safety net if animationend never fires
+  }
+
+  // ---- WebGL / Three.js setup (may fail on some WebViews) ---------------
+  var renderer, scene, camera, group, clock;
+  try {
+    clock = new THREE.Clock();
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 0, 3.4);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x556677, 1.1));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+    var key = new THREE.DirectionalLight(0xffffff, 0.9);
+    key.position.set(1.5, 2.5, 3);
+    scene.add(key);
+    var fill = new THREE.DirectionalLight(0xffffff, 0.35);
+    fill.position.set(-2, 0.5, -1);
+    scene.add(fill);
+
+    group = new THREE.Group();
+    scene.add(group);
+  } catch (e) {
+    console.log('ZEE_LOAD_ERROR webgl-unavailable ' + (e && e.message ? e.message : e));
+    showFallback('webgl-unavailable');
+  }
+
+  var model = null;
+  var mixer = null; // THREE.AnimationMixer for WalkCycle (v1.7.6)
+  var walkAction = null; // the looping walk (weight fades 0 <-> 1)
+  var standAction = null; // same clip, paused at t=0 = standing pose
+  // v1.7.6 — walk/stand blend. The mixer blends the two actions by
+  // their `.weight`, eased here with the render-loop dt (so a pause
+  // freezes the blend mid-fade, exactly like the legs). NOTE: do NOT
+  // use fadeIn/fadeOut/setEffectiveWeight(0) for this — three r147's
+  // _updateWeight computes effective = weight * fade, so a base
+  // weight of 0 can never fade back in, and a fade-out to 0 disables
+  // the action (enabled=false), which a later fadeIn cannot revive.
+  // Manual weights avoid both traps.
+  var walking = false; // true while Java's roam state machine walks
+  var walkBlend = 0; // 0 = standing, 1 = walking
+  var walkBlendTarget = 0;
+  var WALK_BLEND_S = 0.30; // seconds for a full stand<->walk crossfade
+  var reaction = null; // {type, start, dur, from}
+  var rootBone = null; // the "Root" bone carrying the baked root motion
+  var servoTarget = null; // Root world X/Z at t=0 — the servo pins it here
+
+  // v1.7.6 — free-roam heading. Screen heading in degrees, as Java
+  // passes it: 0 = right, 90 = down (toward the viewer), 180 = left,
+  // 270 = up (away from the viewer). Three.js rotation.y for that
+  // heading is (90 - deg): right -> +90 (side view, faces right),
+  // down -> 0 (front view), left -> -90 (side view, faces left),
+  // up -> 180 (back view). `heading` is the eased current facing,
+  // `headingTarget` the goal; the tick eases one toward the other
+  // at TURN_RATE so she turns smoothly, never teleport-rotates.
+  var TURN_RATE = 3.6; // rad/s (~206 deg/s, same as Java's roam turn rate)
+  var heading = Math.PI / 2; // start facing right
+  var headingTarget = Math.PI / 2;
+
+  function headingRadFromDeg(deg) {
+    return (90 - deg) * Math.PI / 180;
+  }
+
+  // Shortest-path angular difference, radians, in [-PI, PI].
+  function angDiff(a) {
+    return Math.atan2(Math.sin(a), Math.cos(a));
+  }
+
+  // Java: "turn to face this screen heading" (0=right, 90=down, ...).
+  // Only sets the target — the tick eases there smoothly.
+  window.zeeHeading = function (deg) {
+    headingTarget = headingRadFromDeg(deg);
+  };
+
+  // Java: re-sync after a (re)load — snap the facing instantly (no
+  // ease: the page just came back) and set the walk/stand state.
+  window.zeeSync = function (deg, isWalking) {
+    heading = headingTarget = headingRadFromDeg(deg);
+    if (group) group.rotation.y = heading;
+    zeeWalk(!!isWalking);
+  };
+
+  // Java roam state machine: true = she is walking (legs cycle),
+  // false = she stands (crossfade to the standing pose). No-op in
+  // 2D fallback mode (the picture has no legs).
+  window.zeeWalk = function (on) {
+    if (!mixer || !walkAction || !standAction || mode2d) return;
+    on = !!on;
+    if (on === walking) return;
+    walking = on;
+    walkBlendTarget = on ? 1 : 0;
+  };
+
+  function onModelLoaded(gltf) {
+    model = gltf.scene;
+    // Recentre the model on the group origin and scale it to ~1.4 units
+    // tall (same framing as v1.7.5 — she stays the SAME SIZE in every
+    // direction; walking up never shrinks her). Rotation spins around
+    // the model centre and the camera framing below always fits
+    // (model is ~0.75 x 0.99 x 0.62).
+    var box = new THREE.Box3().setFromObject(model);
+    var size = new THREE.Vector3();
+    var center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+    model.position.sub(center);
+    group.scale.setScalar(1.4 / size.y);
+    group.rotation.y = heading;
+    group.add(model);
+    // v1.7.2: the bundled GLB's only material omits metallicFactor,
+    // which glTF defaults to 1.0 (fully metallic). A fully metallic
+    // surface with no env map reflects nothing in three.js and
+    // renders BLACK — that is why the avatar was a dark silhouette
+    // on the phone. Force matte plastic/cloth behaviour on every
+    // mesh material (generic — also fixes any future GLB with the
+    // same issue).
+    model.traverse(function (o) {
+      if (o.isMesh && o.material) {
+        var mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach(function (m) {
+          m.metalness = 0;
+          m.roughness = 0.9;
+          m.needsUpdate = true;
+        });
+      }
+    });
+    console.log('ZEE_MATERIAL_FIXED');
+    // Find the Root bone (it carries the baked root motion).
+    model.traverse(function (o) {
+      if (o.name === 'Root') rootBone = o;
+    });
+    // v1.7.6: play the in-place "WalkCycle" on a loop (see the header
+    // note for why WalkTravel's fixed 20 s profile cannot free-roam).
+    // TWO actions of the same clip: the looping walk, and a standing
+    // pose (the same clip paused at t=0, both feet together). mixer
+    // blends them by weight, so zeeWalk crossfades instead of popping.
+    // NOTE: mixer.clipAction caches by clip, so the stand action needs
+    // a CLONE of the clip, otherwise it returns the same action.
+    try {
+      if (gltf.animations && gltf.animations.length > 0) {
+        var clip = null;
+        for (var i = 0; i < gltf.animations.length; i++) {
+          if (gltf.animations[i].name === 'WalkCycle') { clip = gltf.animations[i]; break; }
+        }
+        if (!clip) clip = gltf.animations[0];
+        mixer = new THREE.AnimationMixer(model);
+        walkAction = mixer.clipAction(clip);
+        walkAction.play();
+        // Start STANDING: the walk contributes nothing until Java
+        // says zeeWalk(true); the stand pose holds the box still.
+        // Plain `.weight` (see the blend note above) — never
+        // setEffectiveWeight(0), it can never fade back in.
+        walkAction.weight = 0;
+        var standClip = clip.clone();
+        standAction = mixer.clipAction(standClip);
+        standAction.play();
+        standAction.paused = true;
+        standAction.time = 0;
+        standAction.weight = 1;
+        walking = false;
+        walkBlend = 0;
+        walkBlendTarget = 0;
+        mixer.update(0); // pose at t=0 — the servo target is read now
+        console.log('ZEE_WALK_OK ' + clip.name + ' ' + clip.duration.toFixed(2) + 's');
+        startWalkServo(clip, gltf.animations);
+      } else {
+        console.log('ZEE_WALK_OK none');
+      }
+    } catch (e) {
+      console.log('ZEE_WALK_OK error ' + (e && e.message ? e.message : e));
+    }
+    modelLoaded = true;
+    // The 3D model is ready: hide the 2D poster (and come back from
+    // the fallback if a late load arrived after the watchdog).
+    if (fallbackShown) {
+      fallbackShown = false;
+      mode2d = false;
+      var canvas = document.querySelector('canvas');
+      if (canvas) canvas.style.display = 'block';
+      if (!rafId && renderer) tick();
+    }
+    img.style.display = 'none';
+    console.log('ZEE_3D_OK ' + size.x.toFixed(2) + 'x' + size.y.toFixed(2) + 'x' + size.z.toFixed(2));
+  }
+
+  // v1.7.5/v1.7.6 — camera-follow servo + box-speed report.
+  // The Root bone's world position at t=0 is the anchor. Every frame
+  // (in tick, after mixer.update) the group is shifted so the Root
+  // stays exactly at that anchor — the model walks "in place" inside
+  // the box while the root motion is absorbed by the group offset.
+  // The box itself is moved by Java at the speed measured here, so
+  // the two halves together read as real walking across the screen.
+  // The speed is measured from the WalkTravel clip's Root track
+  // (2.00 model units per 8 s leg) even though WalkCycle is the clip
+  // that plays — same gait, same stride, so the feet match the box.
+  function startWalkServo(clip, allClips) {
+    if (!rootBone) return;
+    var tmp = new THREE.Vector3();
+    rootBone.getWorldPosition(tmp);
+    servoTarget = { x: tmp.x, z: tmp.z };
+    var travel = null;
+    for (var i = 0; i < allClips.length; i++) {
+      if (allClips[i].name === 'WalkTravel') { travel = allClips[i]; break; }
+    }
+    var speedDp = measureWalkSpeedDp(travel || clip);
+    if (speedDp > 0) {
+      console.log('ZEE_WALK_SPEED ' + speedDp.toFixed(2) + ' dp/s');
+      try {
+        if (window.ZeeBridge && ZeeBridge.onWalkSpeed) {
+          ZeeBridge.onWalkSpeed(speedDp);
+        }
+      } catch (e) {
+        console.log('ZEE_WALK_SPEED bridge-error ' + (e && e.message ? e.message : e));
+      }
+    } else {
+      console.log('ZEE_WALK_SPEED 0 (root track not measurable — Java keeps its default)');
+    }
+  }
+
+  // Measure her real step speed from the WalkTravel clip: the Root
+  // bone's position track spans one leg (2.00 model units over 8 s =
+  // 0.25 model units/s). Convert to screen dp/s with the same framing
+  // the camera uses (visible world height at the model plane vs the
+  // box height in CSS px, which equals dp in this WebView).
+  var WALK_LEG_S = 8;
+  function measureWalkSpeedDp(clip) {
+    try {
+      var track = null;
+      for (var i = 0; i < clip.tracks.length; i++) {
+        if (clip.tracks[i].name === 'Root.position') { track = clip.tracks[i]; break; }
+      }
+      if (!track || !track.values || track.values.length < 3) return 0;
+      var v = track.values;
+      var mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+      for (var i = 0; i < v.length; i += 3) {
+        for (var a = 0; a < 3; a++) {
+          if (v[i + a] < mn[a]) mn[a] = v[i + a];
+          if (v[i + a] > mx[a]) mx[a] = v[i + a];
+        }
+      }
+      var leg = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]);
+      if (leg <= 0.01) return 0;
+      var vWorld = (leg / WALK_LEG_S) * group.scale.x; // world units / s
+      var visibleH = 2 * camera.position.z * Math.tan(camera.fov * Math.PI / 360);
+      var boxH = window.innerHeight > 0 ? window.innerHeight : 200;
+      return vWorld * (boxH / visibleH);
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  function onModelError(err) {
+    console.log('ZEE_LOAD_ERROR ' + (err && err.message ? err.message : err));
+    showFallback('load-error');
+  }
+
+  function loadGlbViaBridge() {
+    // Java hands us the GLB as base64 in 255 KiB chunks (each chunk is
+    // a whole number of 3-byte groups, so it decodes cleanly on its
+    // own). Reassemble into one ArrayBuffer and parse it directly —
+    // no URL fetch of the .glb is ever attempted on this path.
+    var total = ZeeBridge.getGlbTotalBytes();
+    var count = ZeeBridge.getGlbChunkCount();
+    var buf = new Uint8Array(total);
+    var off = 0;
+    for (var i = 0; i < count; i++) {
+      var bin = atob(ZeeBridge.getGlbChunk(i));
+      for (var j = 0; j < bin.length; j++) buf[off + j] = bin.charCodeAt(j);
+      off += bin.length;
+    }
+    if (off !== total) throw new Error('glb-chunk-size-mismatch ' + off + '/' + total);
+    new THREE.GLTFLoader().parse(buf.buffer, '', onModelLoaded, onModelError);
+  }
+
+  if (renderer) {
+    try {
+      if (window.ZeeBridge && ZeeBridge.getGlbChunkCount) {
+        loadGlbViaBridge();
+      } else {
+        // Bridge absent (should not happen) — old URL load, kept only
+        // as a last resort.
+        new THREE.GLTFLoader().load('zee-rigged-walk.glb', onModelLoaded, undefined, onModelError);
+      }
+    } catch (e) {
+      onModelError(e);
+    }
+  }
+
+  function startReaction(type) {
+    if (!model || reaction) return;
+    var dur = type === 'spin' ? 1100 : (type === 'hop' ? 550 : 800);
+    reaction = { type: type, start: Date.now(), dur: dur, from: group.rotation.y };
+    console.log('ZEE_REACT ' + type);
+  }
+
+  // Tap from Java: a random playful reaction — hop, full 360 spin, or tilt.
+  // In 2D fallback mode the same reactions run as CSS animations.
+  window.zeeReact = function () {
+    var r = Math.random();
+    var type = r < 0.4 ? 'hop' : (r < 0.75 ? 'spin' : 'tilt');
+    if (mode2d) react2d(type);
+    else startReaction(type);
+  };
+
+  // v1.7.6 — debug hook for the headless harness (and Logcat triage):
+  // heading in screen degrees, walk/stand weights, root pin and a leg
+  // angle. Harmless in production; Java never calls it.
+  window.__zeeDebug = function () {
+    var thighL = null, thighR = null;
+    if (model) {
+      model.traverse(function (o) {
+        if (o.name === 'ThighL') thighL = o.rotation.x;
+        if (o.name === 'ThighR') thighR = o.rotation.x;
+      });
+    }
+    var rp = null;
+    if (rootBone) {
+      var v = new THREE.Vector3();
+      rootBone.getWorldPosition(v);
+      rp = { x: +v.x.toFixed(4), z: +v.z.toFixed(4) };
+    }
+    return {
+      headingDeg: +((90 - heading * 180 / Math.PI) % 360).toFixed(2),
+      headingTargetDeg: +((90 - headingTarget * 180 / Math.PI) % 360).toFixed(2),
+      walking: walking,
+      walkWeight: walkAction ? +walkAction.getEffectiveWeight().toFixed(3) : null,
+      standWeight: standAction ? +standAction.getEffectiveWeight().toFixed(3) : null,
+      thighL: thighL === null ? null : +thighL.toFixed(3),
+      thighR: thighR === null ? null : +thighR.toFixed(3),
+      rootWorld: rp,
+      modelLoaded: modelLoaded,
+      mode2d: mode2d,
+      posterVisible: img.style.display !== 'none'
+    };
+  };
+
+  // Pause/resume the render loop (Java calls this when hidden / backgrounded).
+  window.zeePause = function (p) {
+    paused = !!p;
+    if (paused) {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    } else if (!rafId && renderer && !mode2d) {
+      clock.getDelta(); // discard the long paused gap so dt stays small
+      tick();
+    }
+  };
+
+  window.addEventListener('resize', function () {
+    if (!renderer) return;
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  var _servoTmp = new THREE.Vector3();
+
+  function tick() {
+    if (paused || mode2d) { rafId = null; return; }
+    rafId = requestAnimationFrame(tick);
+    var now = Date.now();
+    var dt = Math.min(clock.getDelta(), 0.1);
+    var t = clock.elapsedTime;
+
+    // v1.7.6: ease the walk/stand blend toward its target, then
+    // advance WalkCycle (legs move) — the weights are read by this
+    // mixer.update, so the blend and the legs stay in step. Paused by
+    // zeePause via cancelAnimationFrame, so a hidden avatar costs
+    // nothing. Java's box roaming runs on its own clock and only
+    // moves the box while `walking` is true, so the two stay in
+    // step: legs cycle exactly while the box travels.
+    if (walkBlend !== walkBlendTarget) {
+      var bw = dt / WALK_BLEND_S;
+      if (walkBlendTarget > walkBlend) walkBlend = Math.min(walkBlendTarget, walkBlend + bw);
+      else walkBlend = Math.max(walkBlendTarget, walkBlend - bw);
+      if (walkAction) walkAction.weight = walkBlend;
+      if (standAction) standAction.weight = 1 - walkBlend;
+    }
+    if (mixer) mixer.update(dt);
+
+    // v1.7.6 servo: keep the Root bone pinned at its t=0 world X/Z.
+    // The root motion is absorbed by the group offset, so she stays
+    // centred in the box while walking; the BOX (Java) provides the
+    // screen travel. Y is deliberately NOT pinned — the walk's hip
+    // bob lives in the bones and must keep showing.
+    if (rootBone && servoTarget) {
+      rootBone.getWorldPosition(_servoTmp);
+      group.position.x += servoTarget.x - _servoTmp.x;
+      group.position.z += servoTarget.z - _servoTmp.z;
+    }
+
+    // v1.7.6 — ease the facing toward the heading Java asked for
+    // (smooth turn, never a teleport-rotate). The spin reaction owns
+    // rotation.y while it runs; the heading itself keeps easing in
+    // the background and is restored when the spin ends.
+    var spinning = reaction && reaction.type === 'spin';
+    var d = angDiff(headingTarget - heading);
+    var step = TURN_RATE * dt;
+    if (d > step) heading += step;
+    else if (d < -step) heading -= step;
+    else heading = headingTarget;
+    if (!spinning) group.rotation.y = heading;
+
+    // Idle life: gentle breathing bob (small — the walk already bobs).
+    // No slow auto-rotate and NO random auto-spin: she walks and turns
+    // on Java's roaming schedule now, and a random 360° twirl
+    // mid-stride broke the walking illusion (v1.7.5). Tap reactions
+    // (hop/spin/tilt) still work.
+    var bobY = Math.sin(t * 1.6) * 0.02;
+
+    if (reaction) {
+      var p = (now - reaction.start) / reaction.dur;
+      if (p >= 1) {
+        reaction = null;
+        group.rotation.y = heading; // back to the roam facing
+      } else if (reaction.type === 'hop') {
+        bobY += Math.sin(p * Math.PI) * 0.45; // up and back down
+      } else if (reaction.type === 'spin') {
+        group.rotation.y = reaction.from + p * Math.PI * 2;
+      } else if (reaction.type === 'tilt') {
+        group.rotation.z = Math.sin(p * Math.PI * 2) * 0.22 * (1 - p);
+      }
+    }
+    if (!reaction || reaction.type !== 'spin') {
+      if (!reaction) group.rotation.z *= 0.9; // ease any tilt back to level
+    }
+
+    group.position.y = bobY;
+    renderer.render(scene, camera);
+  }
+
+  if (renderer) tick();
+})();
+</script>
+</body>
+</html>

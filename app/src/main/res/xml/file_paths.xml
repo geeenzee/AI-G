@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.6.6: FileProvider paths for the in-app downloads list.
+     Only the app's own download folder is shared, so the system
+     installer / viewer can open files from it. -->
+<paths>
+    <external-path name="ai-g-downloads" path="Download/AI G/" />
+</paths>
