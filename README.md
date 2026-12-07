@@ -27,8 +27,8 @@ Install langsung dari APK (timpa versi lama, tidak perlu uninstall).
 ## Cara build
 
 ```bash
-# Android SDK + JDK 17
-./gradlew :app:assembleCombinedDebug
+# Android SDK + JDK 17 + Gradle 8.5
+gradle :app:assembleCombinedDebug
 # hasil: app/build/outputs/apk/combined/debug/
 ```
 
