@@ -1,0 +1,97 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.muse.web'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.muse.web'
+        minSdk 24
+        targetSdk 36
+        versionCode 27
+        versionName '1.7.6'
+    }
+
+    flavorDimensions "login"
+    productFlavors {
+        // Combined: one process, app-wide CookieManager — Flow + Gemini
+        // share one Google login (auto), Muse is separate (Meta login).
+        combined {
+            dimension "login"
+            applicationId "com.muse.web"
+        }
+        // Separated: each Google tab runs in its own process with its
+        // own WebView data directory suffix, so Flow and Gemini can use
+        // different Google accounts. See src/separated/.
+        separated {
+            dimension "login"
+            applicationId "com.muse.web.sep"
+        }
+    }
+
+    // v1.5.1: the debug keystore lives IN the project (ai-g-debug.keystore)
+    // instead of ~/.android/debug.keystore. The v1.4.2/v1.5 keystore
+    // (SHA-1 61:AD:38:AE:...) was lost when the build VM's /root was
+    // reset, so v1.5.1 cannot be signed with it and will NOT install
+    // over v1.5 — the user must uninstall v1.5 first. Keeping the
+    // keystore in the workspace (it survives VM replacements) means
+    // this can never happen again: every future build signs with the
+    // same key. New SHA-1 (register in Google Cloud as an Android
+    // OAuth client for com.muse.web + com.muse.web.sep, or Google
+    // Sign-In fails with error 10):
+    //   7F:72:39:0A:57:5D:53:44:76:74:5D:D5:87:B6:D2:07:AB:20:D3:3F
+    // Debug keystore, standard "android" password — NOT a release key.
+    signingConfigs {
+        debug {
+            storeFile file('../ai-g-debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a'
+            universalApk false
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    // v1.5: Google Sign-In via Google Play Services (GoogleSignInClient
+    // + GoogleAuthUtil for the Drive AppData token). This is the ONLY
+    // new library — no Firebase (far heavier); cloud sync uses the
+    // Drive REST API over plain HTTPS, see CloudSync.java.
+    implementation 'com.google.android.gms:play-services-auth:21.3.0'
+    // v1.7.3: AndroidX WebKit for the PROXY feature
+    // (ProxyController.setProxyOverride / PROXY_OVERRIDE).
+    implementation 'androidx.webkit:webkit:1.9.0'
+}
+
+// kotlin-stdlib 1.8.22 (via AppCompat) already contains the jdk7/jdk8
+// classes; the old 1.6.21 jdk7/jdk8 modules duplicate them.
+configurations.all {
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}
