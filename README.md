@@ -8,11 +8,9 @@ Aplikasi Android ringan (WebView wrapper) untuk membuka Muse, Google Flow, Gemin
 
 Download APK terbaru di halaman **[Releases](../../releases)**.
 
-- **v1.7.8 (terbaru, BELUM dirilis — masih dites lokal):** `MuseWeb-v1.7.8-combined-arm64-v8a-release.apk` — Android 7+ (minSdk 24). Release-signed (bukan debug) supaya lebih ramah Google Play Protect. Ketuk attachment video di chat Muse langsung membuka video di pemutar HP (sebelumnya "Video not found" di WebView), plus patch jaringan (retry download, watchdog, drawer JARINGAN).
+- **v1.7.13 (terbaru):** `MuseWeb-v1.7.13-combined-arm64-v8a-debug.apk` — Android 7+ (minSdk 24), debug-signed, sekitar 9,35 MB. Install timpa versi debug sebelumnya langsung bisa.
 - Varian **combined**: Muse, Flow, dan Gemini dalam satu proses. Flow + Gemini berbagi satu login Google, Muse login terpisah (Meta).
-- Varian **separated** (ada di source, build terpisah): tiap tab Google jalan di proses sendiri, jadi Flow dan Gemini bisa pakai akun Google yang berbeda.
-
-Install langsung dari APK (timpa versi lama, tidak perlu uninstall) — **KECUALI v1.7.8: harus uninstall v1.7.6/v1.7.7 debug dulu, karena signature release baru berbeda (lihat RELEASE-v1.7.8.md).**
+- Varian **separated**: tiap tab Google jalan di proses sendiri, jadi Flow dan Gemini bisa pakai akun Google yang berbeda.
 
 ## Fitur
 
