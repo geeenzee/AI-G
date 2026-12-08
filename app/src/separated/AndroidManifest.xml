@@ -33,6 +33,11 @@
             android:name=".DolaActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
             android:exported="false" />
+        <!-- v1.7.9: ChatGPT akun 1, proses utama (seperti Grok/Dola). -->
+        <activity
+            android:name=".GptActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false" />
     </application>
 
 </manifest>

@@ -42,8 +42,16 @@ public final class WorkspaceStore {
     /** Set whenever workspace data changes, cleared after a cloud push. */
     private static final String KEY_DIRTY = "_dirty";
 
-    /** Max account slots per site (keeps the drawer readable). */
-    public static final int MAX_ACCOUNTS_PER_SITE = 3;
+    /**
+     * v1.7.12 — max account slots per site: 10 (dulu 3). User minta
+     * tidak ada batas; "tanpa batas" sungguhan tidak mungkin karena
+     * tiap slot butuh proses Android sendiri (satu activity-alias
+     * per (site, slot) di manifest — slot 4–10 lewat SlotActivity
+     * generik). 10 adalah batas praktis yang jujur: tidak ada yang
+     * akan menambah 10 akun per site, dan semua teks UI memakai
+     * konstanta ini (tidak ada lagi "maks 3" yang hardcode).
+     */
+    public static final int MAX_ACCOUNTS_PER_SITE = 10;
 
     // ---- v1.5.1: cross-process account state -------------------------
     // Android SharedPreferences are cached per process and NEVER
@@ -286,11 +294,48 @@ public final class WorkspaceStore {
         markDirty(ctx);
     }
 
-    /** Account slots for a site (default 1). Fresh read (see v1.5.1 note above). */
+    /**
+     * v1.7.11 — AKUN HANTU: jumlah slot sebuah site defaultnya 0, bukan 1.
+     * Dulu default 1 (dan min clamp 1): semua site yang ada di workspace
+     * (Muse, Flow, Gemini, GPT, Google — semuanya default-added) selalu
+     * menampilkan kartu "AI 1" walau user TIDAK PERNAH menambah akun di
+     * sana. Sekarang provider yang belum ditambah user menampilkan
+     * keadaan kosong ("Belum ada akun…") dan akun baru hanya muncul
+     * setelah user mengetuk + (addAccount). Fresh read (lihat catatan
+     * v1.5.1 di atas).
+     */
     public static int getAccountCount(Context ctx, String siteId) {
         int fromFile = readAcctInt(ctx, "count_" + siteId, -1);
-        int n = fromFile >= 0 ? fromFile : prefs(ctx).getInt(accountCountKey(siteId), 1);
-        return Math.max(1, Math.min(MAX_ACCOUNTS_PER_SITE, n));
+        int n = fromFile >= 0 ? fromFile : prefs(ctx).getInt(accountCountKey(siteId), 0);
+        return Math.max(0, Math.min(MAX_ACCOUNTS_PER_SITE, n));
+    }
+
+    /** v1.7.11 — set jumlah slot sebuah site (0..3), prefs + file mirror. */
+    public static void setAccountCount(Context ctx, String siteId, int n) {
+        int v = Math.max(0, Math.min(MAX_ACCOUNTS_PER_SITE, n));
+        prefs(ctx).edit().putInt(accountCountKey(siteId), v).apply();
+        writeAcctFile(ctx, "count_" + siteId, String.valueOf(v));
+        markDirty(ctx);
+    }
+
+    /**
+     * v1.7.11 — migrasi satu kali: hapus kartu akun HANTU dari daftar.
+     * User 2026-12-09 melaporkan tidak pernah menambah agent selain
+     * Muse, tapi Flow/Gemini/GPT/Google menampilkan "AI 1" (efek
+     * default count=1 di versi lama). Migrasi ini menyetel count=0
+     * untuk semua site SELAIN Muse; Muse dibiarkan apa adanya (akun
+     * asli user: Muse AI 1 + AI 2). SESI TIDAK DIHAPUS — cookie/storage
+     * WebView (dan data dir akun 2/3) tetap di tempatnya, jadi kalau
+     * user menambah site itu lagi lewat +, login lamanya langsung
+     * kembali. Dijalankan sekali (marker file), idempotent.
+     */
+    public static void migrateGhostAccountsV1711(Context ctx) {
+        if (readAcctFile(ctx, "migrated_ghost_v1711") != null) return;
+        writeAcctFile(ctx, "migrated_ghost_v1711", "1");
+        for (SiteCatalog.Site s : SiteCatalog.ALL) {
+            if ("muse".equals(s.id)) continue;
+            setAccountCount(ctx, s.id, 0);
+        }
     }
 
     /** Adds one account slot; returns the new slot index, or -1 at the cap. */

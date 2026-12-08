@@ -8,20 +8,23 @@ Aplikasi Android ringan (WebView wrapper) untuk membuka Muse, Google Flow, Gemin
 
 Download APK terbaru di halaman **[Releases](../../releases)**.
 
-- **v1.7.6 (terbaru):** `MuseWeb-v1.7.6-combined-arm64-v8a-debug.apk` — 9,3 MB, Android 7+ (minSdk 24)
+- **v1.7.8 (terbaru, BELUM dirilis — masih dites lokal):** `MuseWeb-v1.7.8-combined-arm64-v8a-release.apk` — Android 7+ (minSdk 24). Release-signed (bukan debug) supaya lebih ramah Google Play Protect. Ketuk attachment video di chat Muse langsung membuka video di pemutar HP (sebelumnya "Video not found" di WebView), plus patch jaringan (retry download, watchdog, drawer JARINGAN).
 - Varian **combined**: Muse, Flow, dan Gemini dalam satu proses. Flow + Gemini berbagi satu login Google, Muse login terpisah (Meta).
 - Varian **separated** (ada di source, build terpisah): tiap tab Google jalan di proses sendiri, jadi Flow dan Gemini bisa pakai akun Google yang berbeda.
 
-Install langsung dari APK (timpa versi lama, tidak perlu uninstall).
+Install langsung dari APK (timpa versi lama, tidak perlu uninstall) — **KECUALI v1.7.8: harus uninstall v1.7.6/v1.7.7 debug dulu, karena signature release baru berbeda (lihat RELEASE-v1.7.8.md).**
 
 ## Fitur
 
 - **Workspace** — Muse, Google Flow, Gemini, Google sebagai tab, bisa tambah site lain (Grok, Dola) dari katalog.
-- **Multi-akun** — sampai 3 akun per site, tiap akun 2/3 jalan di proses sendiri.
+- **Multi-akun** — sampai 10 akun per site, tiap akun jalan di proses sendiri (sesi terpisah).
+- **Kuota Muse** — kartu akun menampilkan Terpakai %, +Extra, dan tanggal reset mingguan.
+- **Grup chat paralel** — satu pesan diteruskan ke semua akun sekaligus.
+- **Avatar custom per akun** — ganti dari Kontak, tampil di Pesan dan Kontak.
 - **Login tersimpan** — buka aplikasi langsung masuk workspace, ada layar pilih akun.
-- **Avatar Zee 3D** — avatar chibi Zee yang jalan-jalan bebas di dalam aplikasi (ke atas, ke bawah, muter, bisa digeser). Bisa dimatikan dari drawer.
-- **Proxy per-aplikasi** — pengaturan proxy di drawer (default OFF).
-- **Download di dalam aplikasi** — file yang diketik/dibuka di AI G (PDF, video, dokumen, APK, ZIP, gambar) ter-download ke folder `Download / AI G` dengan nama asli, ada notifikasi. Daftar unduhan (UNDUHAN) bisa langsung install APK.
+- **Avatar Zee 3D** — avatar chibi Zee yang jalan-jalan bebas di dalam aplikasi (ke atas, ke bawah, muter, bisa digeser). Bisa dimatikan dari Saya.
+- **Proxy per-aplikasi** — pengaturan proxy di Saya (default OFF).
+- **Download di dalam aplikasi** — file yang diketik/dibuka di AI G (PDF, video, dokumen, APK, ZIP, gambar) ter-download ke folder `Download / AI G` dengan nama asli, ada notifikasi. Daftar unduhan di Saya bisa langsung install APK.
 - **Voice call** — izin mikrofon untuk voice call Muse.
 
 ## Cara build

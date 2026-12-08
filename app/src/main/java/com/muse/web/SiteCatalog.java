@@ -58,10 +58,14 @@ public final class SiteCatalog {
                     "X", 0xFF0F172A, false, false),
             new Site("dola", "Dola", "Dola", "https://dola.com",
                     "D", 0xFFDB2777, false, false),
+            // v1.7.9: ChatGPT — tab tetap ke-4 di home baru (Muse | Flow |
+            // Gemini | GPT). Login + chat saja; kuota belum ada di v1.7.9.
+            new Site("gpt", "ChatGPT", "GPT", "https://chatgpt.com",
+                    "C", 0xFF10A37F, false, true),
     };
 
-    /** Default workspace: the 4 original sites, in this order. */
-    public static final String[] DEFAULT_SITE_IDS = {"muse", "flow", "gemini", "google"};
+    /** Default workspace: the 4 original sites + GPT, in this order. */
+    public static final String[] DEFAULT_SITE_IDS = {"muse", "flow", "gemini", "gpt", "google"};
 
     private SiteCatalog() {}
 

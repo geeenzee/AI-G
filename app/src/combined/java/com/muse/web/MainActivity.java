@@ -46,40 +46,31 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * AI G v1.4 (combined flavor, com.muse.web) — WORKSPACE model.
+ * AI G v1.7.12 — combined flavor (com.muse.web), chat activity.
  *
- * Redesign fixing v1.3.1: the web page fills the whole screen, no
- * always-visible tab bar, no always-visible bottom bar, no cramped
- * top toggle buttons. A hamburger button (top-left, over the page)
- * opens the WORKSPACE drawer (see WorkspaceDrawer): large site
- * cards, "+ SITE" dialog, per-site accounts, the two toggles as
- * spacious switch rows, and Back / Refresh / Home as full-width
- * buttons with full readable text.
- *
- * Sites are created lazily from SiteCatalog: one WebView per site,
- * kept alive, only one visible. Default workspace: Muse, Google
- * (Flow), Gemini, Google — Flow is NEVER labelled "GOOGLE".
- *
- * Sessions (combined, unchanged from v1.1–v1.3): one process, one
- * app-wide CookieManager, so Flow + Gemini + Google share ONE Google
- * login (login once) and Muse is separate (Meta login). Additional
- * accounts per site use the site's own account switcher: Google
- * sites open accounts.google.com/AddSession (Google's real
- * multi-account flow); Muse / Grok / Dola open the site itself and
- * the user switches accounts inside the site. No cookie hacks.
+ * Hosts all sites fullscreen (one WebView per site, created lazily,
+ * kept alive). Sessions (combined): one process, one app-wide
+ * CookieManager, so Flow + Gemini + Google share ONE Google login
+ * (login once) and Muse is separate (Meta login). Additional
+ * accounts per site (akun 2/3, slot 4–10 lewat SlotActivity) run in
+ * their own processes with their own WebView data directory suffix.
  * Nothing is cleared on exit: "remember this device" / Google
  * "stay signed in" survive app exit.
  *
- * Network resilience (unchanged): never auto-reloads on network
- * loss; page state is kept, a small offline banner is shown, and
- * only a tab that actually failed to load is retried, and only
- * after connectivity returns. File upload chooser keeps working.
- * WAKE_LOCK: a PARTIAL_WAKE_LOCK is held only while the Flow site
- * is open and the "Upload tetap jalan" toggle is on (default ON).
- * It is released on pause / destroy — never held in background.
- * "Layar nyala" (FLAG_KEEP_SCREEN_ON) is OFF by default.
+ * v1.7.12: the WORKSPACE drawer is gone — Proxy, Unduhan, Zee 3D,
+ * Drive sync, Jaringan and Pengaturan moved to HomeActivity tab
+ * Saya. This activity is only the chat screen now; the top bar is
+ * TopBar ("← Accounts" | title | "Refresh").
+ *
+ * Network resilience: never auto-reloads on network loss; page
+ * state is kept, a small offline banner is shown, and only a tab
+ * that actually failed to load is retried, and only after
+ * connectivity returns. WAKE_LOCK: a PARTIAL_WAKE_LOCK is held only
+ * while the Flow site is open and the "Upload tetap jalan" toggle
+ * is on. It is released on pause / destroy — never held in
+ * background. "Layar nyala" (FLAG_KEEP_SCREEN_ON) is OFF by default.
  */
-public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.Host, TopBar.Host {
+public class MainActivity extends AppCompatActivity implements TopBar.Host {
 
     private static final int REQ_AUDIO = 1001;
 
@@ -90,7 +81,6 @@ public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.H
 
     private FrameLayout container;
     private TextView offlineBanner;
-    private WorkspaceDrawer drawer;
     private TopBar topBar;
     private Zee3D zee3D; // v1.7.0: floating chibi Zee avatar inside the app
     private PowerManager.WakeLock wakeLock;
@@ -137,7 +127,7 @@ public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.H
                         pendingPermissionRequest = null;
                     });
 
-    // ---- WorkspaceDrawer.Host ----
+    // ---- TopBar.Host ----
 
     @Override
     public String currentSiteId() {
@@ -150,174 +140,17 @@ public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.H
     }
 
     @Override
-    public String currentProcessSuffix() {
-        return "main";
+    public void onRefreshQuota() {
+        // v1.7.10: "Refresh" = refresh kuota Muse + muat ulang halaman.
+        // Di luar Muse, QuotaRefresh.refresh memanggil onDone (muat ulang)
+        // setelah menampilkan toast "Kuota hanya tersedia untuk Muse".
+        QuotaRefresh.refresh(this, webViews.get(currentSiteId),
+                currentSiteId, currentAccountIndex(), this::onRefresh);
     }
 
-    /**
-     * v1.5.1 — per-account logout. Account 2/3 live in their own
-     * process: mark for wipe on next open + delete their stored
-     * session (snapshot + data dir). Account 1 shares this process
-     * with the other account-1 sites, so wiping it live also clears
-     * their cookies — the dialog says so plainly.
-     */
-    @Override
-    public void onLogoutAccount(final String siteId, final int index) {
-        final String name = WorkspaceStore.getAccountName(this, siteId, index);
-        if (index > 0) {
-            AccountSession.setClearOnOpen(this, siteId, index);
-            AccountSession.deleteAccountDataDir(this, siteId, index);
-            Toast.makeText(this,
-                    "Sesi " + name + " dihapus — buka akun itu lagi untuk login baru. Akun lain tidak berubah.",
-                    Toast.LENGTH_LONG).show();
-            if (drawer != null) drawer.rebuild();
-            return;
-        }
-        // Account 1: wipe this process's live session now.
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("Keluar dari " + name + "?")
-                .setMessage("Sesi login " + name + " akan dihapus. Karena akun 1 berbagi proses utama, "
-                        + "sesi login site lain (Flow, Gemini, Google) di akun 1 juga ikut keluar "
-                        + "dan harus login lagi nanti. Akun 2/3 tidak berubah.")
-                .setPositiveButton("Keluar", (d, which) -> AccountSession.clearLiveSession(() -> runOnUiThread(() -> {
-                    Toast.makeText(MainActivity.this,
-                            "Sesi " + name + " dihapus — silakan login lagi.",
-                            Toast.LENGTH_LONG).show();
-                    WebView current = webViews.get(siteId);
-                    if (current != null) current.loadUrl(SiteCatalog.byId(siteId).url);
-                })))
-                .setNegativeButton("Batal", null)
-                .show();
-    }
-
-    @Override
-    public void onSelectAccount(String siteId, int accountIndex) {
-        // v1.4.2: real isolation — account 2/3 live in their own
-        // process activity; account 1 is this activity's WebView.
-        // Selecting an account only switches; it never logs anyone out.
-        if (accountIndex > 0) {
-            Toast.makeText(this, WorkspaceStore.getAccountName(this, siteId, accountIndex)
-                            + " dibuka di sesi terpisah (:" + AccountRouter.processSuffixFor(siteId, accountIndex)
-                            + ") — login dengan akun berbeda di sini.",
-                    Toast.LENGTH_LONG).show();
-            AccountRouter.openAccount(this, siteId, accountIndex);
-            return;
-        }
-        // v1.5.1: account 1. In fallback mode (shared cookie jar) the
-        // jar may currently hold another slot's cookies — swap it to
-        // this slot first, then show/reload this site's WebView.
-        final int prev = WorkspaceStore.getActiveAccount(this, siteId);
-        WorkspaceStore.setActiveAccount(this, siteId, 0);
-        if (AccountSession.isFallbackMode(this)) {
-            final String id = siteId;
-            AccountSession.switchSlotFallback(this, siteId, prev, 0, () -> runOnUiThread(() -> {
-                openSiteWebView(id);
-                WebView wv = webViews.get(id);
-                if (wv != null) wv.reload();
-            }));
-            return;
-        }
-        openSiteWebView(siteId);
-        if (drawer != null) drawer.rebuild();
-    }
-
-    @Override
-    public String flavorNote() {
-        return "Varian GABUNG: akun 1 Flow, Gemini, dan Google berbagi satu akun Google — login sekali, ketiganya ikut. Muse terpisah (login Meta). Akun 2/3 tiap site berjalan di proses sendiri (:muse2, :flow2, ...), jadi loginnya benar-benar terpisah.";
-    }
-
-    @Override
-    public void onOpenSite(String siteId) {
-        openSite(siteId);
-    }
-
-    @Override
-    public void onAddAccount(String siteId) {
-        int index = WorkspaceStore.addAccount(this, siteId);
-        if (index < 0) {
-            Toast.makeText(this, "Maksimal " + WorkspaceStore.MAX_ACCOUNTS_PER_SITE
-                            + " akun per site.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        Toast.makeText(this, WorkspaceStore.getAccountName(this, siteId, index)
-                        + " ditambahkan untuk " + siteId
-                        + " — login dengan akun berbeda di sini, akun lain tidak berubah.",
-                Toast.LENGTH_LONG).show();
-        onSelectAccount(siteId, index);
-    }
-
-    @Override
-    public void onOpenDrawer() {
-        if (drawer != null) drawer.show();
-    }
-
-    /** v1.5.2 — drawer "Izinkan Drive": open the login screen, which asks for the Drive scope. */
-    @Override
-    public void onRequestDrivePermission() {
-        LoginActivity.requestDrivePermission(this);
-    }
-
-    @Override
-    public void onGoBack() {
-        WebView current = webViews.get(currentSiteId);
-        if (current != null && current.canGoBack()) current.goBack();
-        else Toast.makeText(this, "Sudah di halaman pertama.", Toast.LENGTH_SHORT).show();
-    }
-
-    @Override
     public void onRefresh() {
         WebView current = webViews.get(currentSiteId);
         if (current != null) current.reload();
-    }
-
-    @Override
-    public void onGoHome() {
-        openSite("muse");
-    }
-
-    @Override
-    public boolean isKeepScreenOn() {
-        return WorkspaceStore.isKeepScreenOn(this);
-    }
-
-    @Override
-    public void setKeepScreenOn(boolean on) {
-        WorkspaceStore.setKeepScreenOn(this, on);
-        applyKeepScreenOn();
-        Toast.makeText(this, on
-                        ? "Layar tetap nyala selama aplikasi dibuka."
-                        : "Layar nyala dimatikan.",
-                Toast.LENGTH_SHORT).show();
-    }
-
-    @Override
-    public boolean isWakeLockEnabled() {
-        return WorkspaceStore.isWakeLockEnabled(this);
-    }
-
-    @Override
-    public void setWakeLockEnabled(boolean on) {
-        WorkspaceStore.setWakeLockEnabled(this, on);
-        updateWakeLock();
-        Toast.makeText(this, on
-                        ? "WAKE_LOCK nyala di Google (Flow) — upload tetap jalan walau layar mati."
-                        : "WAKE_LOCK mati — hemat baterai, upload bisa berhenti kalau HP tidur.",
-                Toast.LENGTH_SHORT).show();
-    }
-
-    @Override
-    public boolean isZee3DEnabled() {
-        return Zee3D.isEnabled(this);
-    }
-
-    @Override
-    public void setZee3DEnabled(boolean on) {
-        Zee3D.setEnabledPref(this, on);
-        if (zee3D != null) zee3D.setEnabled(on);
-        Toast.makeText(this, on
-                        ? "Zee 3D nyala — dia akan melayang di layar."
-                        : "Zee 3D dimatikan.",
-                Toast.LENGTH_SHORT).show();
     }
 
     // ---- WebView setup (same settings as v1.1–v1.3) ----
@@ -329,6 +162,10 @@ public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.H
         // the proxy is off or unchanged in this process).
         ProxySettings.apply(this);
         final WebView wv = new WebView(this);
+        // v1.7.9: pasang bridge kuota SEBELUM loadUrl — kalau dipasang
+        // setelah halaman dimuat, window.AndroidQuota tidak ada di
+        // halaman yang sedang jalan (bug v1.0.2 Multi Agen).
+        if ("muse".equals(site.id)) QuotaFetcher.installBridge(wv, this);
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
         WebSettings settings = wv.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -355,6 +192,9 @@ public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.H
             @Override
             public void onPageFinished(WebView view, String url) {
                 DownloadHelper.onPageFinished(view); // v1.6.4: blob-keeper shim
+                // v1.7.9: kirim pesan grup tertunda untuk akun ini (kalau ada).
+                GroupPending.deliverIfPending(MainActivity.this, view, site.id,
+                        WorkspaceStore.getActiveAccount(MainActivity.this, site.id));
                 pageLoaded.put(site.id, true);
                 pageFailed.put(site.id, false);
                 if (networkAvailable) hideOfflineBanner();
@@ -522,10 +362,6 @@ public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.H
         for (Map.Entry<String, WebView> e : webViews.entrySet()) {
             e.getValue().setVisibility(e.getKey().equals(site.id) ? View.VISIBLE : View.GONE);
         }
-        if (drawer != null) {
-            drawer.rebuild();
-            drawer.hide();
-        }
         if (topBar != null) topBar.refresh();
         updateWakeLock();
     }
@@ -556,7 +392,7 @@ public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.H
         // "AI G" + profile email, hamburger + account chips for the
         // open site. The old floating hamburger is gone; the page
         // starts below the bar. Root stays a FrameLayout so the
-        // workspace drawer can still overlay the whole screen.
+        // overlays (offline banner, Zee 3D) can float above the page.
         FrameLayout root = new FrameLayout(this);
         root.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -586,25 +422,30 @@ public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.H
         bannerParams.gravity = Gravity.TOP;
         container.addView(offlineBanner, bannerParams);
 
-        // Workspace drawer (hidden until the hamburger is tapped).
-        drawer = new WorkspaceDrawer(this, this);
-        drawer.setOnHideListener(() -> {
-            // v1.6: no floating hamburger to restore — just refresh
-            // the top bar (names may have changed in the drawer).
-            if (topBar != null) topBar.refresh();
-        });
-        root.addView(drawer.getView());
-
         // v1.7.0: Zee 3D floating avatar (inside the app only).
-        zee3D = Zee3D.attach(this, root, container, drawer.getView());
+        zee3D = Zee3D.attach(this, root, container, null);
 
         setContentView(root);
         applyKeepScreenOn();
 
         // Open the last site (default Muse); restore WebView state if any.
-        String startSite = savedInstanceState != null
-                ? savedInstanceState.getString("site", WorkspaceStore.getLastSite(this))
-                : WorkspaceStore.getLastSite(this);
+        // v1.7.11 — AKAR BUG ROUTING: onCreate dulu MENGABAIKAN
+        // EXTRA_SITE_ID dari intent, selalu membuka getLastSite()
+        // (= Muse). onNewIntent sudah benar, tapi hanya jalan kalau
+        // instance MainActivity sudah ada (singleTask + REORDER_TO_FRONT).
+        // Sejak v1.7.10 tombol back men-finish() activity ini, jadi
+        // ketuk kartu Flow/Gemini/GPT/Google dari Home (instance baru)
+        // selalu membuka Muse. Sekarang intent didahulukan.
+        String intentSite = getIntent() != null
+                ? getIntent().getStringExtra(WorkspaceStore.EXTRA_SITE_ID) : null;
+        String startSite;
+        if (intentSite != null && SiteCatalog.byId(intentSite) != null) {
+            startSite = intentSite;
+        } else if (savedInstanceState != null) {
+            startSite = savedInstanceState.getString("site", WorkspaceStore.getLastSite(this));
+        } else {
+            startSite = WorkspaceStore.getLastSite(this);
+        }
         if (savedInstanceState != null) {
             for (SiteCatalog.Site site : WorkspaceStore.getAddedSites(this)) {
                 Bundle b = savedInstanceState.getBundle("web_" + site.id);
@@ -706,7 +547,7 @@ public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.H
     protected void onResume() {
         super.onResume();
         // v1.7.3: re-apply the saved proxy (no-op if unchanged) — the
-        // drawer may have changed it in another activity/process.
+        // proxy may have changed in Saya (or another activity/process).
         ProxySettings.apply(this);
         if (zee3D != null) zee3D.onResume();
         for (WebView wv : webViews.values()) if (wv != null) wv.onResume();
@@ -731,16 +572,9 @@ public class MainActivity extends AppCompatActivity implements WorkspaceDrawer.H
 
     @Override
     public void onBackPressed() {
-        if (drawer != null && drawer.isShowing()) {
-            drawer.hide();
-            return;
-        }
-        WebView current = webViews.get(currentSiteId);
-        if (current != null && current.canGoBack()) {
-            current.goBack();
-        } else {
-            super.onBackPressed();
-        }
+        // v1.7.10: tombol back HP di layar chat kembali ke Home (Pesan),
+        // sama seperti tombol "← Accounts" — tidak lagi mundur di halaman WebView.
+        finish();
     }
 
     @Override

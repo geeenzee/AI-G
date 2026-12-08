@@ -1,9 +1,14 @@
 package com.muse.web;
 
 import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.ActivityNotFoundException;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -18,13 +23,17 @@ import android.webkit.URLUtil;
 import android.webkit.WebView;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
+
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -132,7 +141,7 @@ public final class DownloadHelper {
 
     /** Attach a DownloadListener to a WebView. Call once per WebView. */
     public static void attach(final Context context, final WebView webView) {
-        webView.addJavascriptInterface(new BlobBridge(context), "AiGBlobDownload");
+        webView.addJavascriptInterface(new BlobBridge(context, webView), "AiGBlobDownload");
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
             if (url != null && url.startsWith("blob:")) {
                 startBlobDownload(context, webView, url, contentDisposition, mimeType);
@@ -176,16 +185,240 @@ public final class DownloadHelper {
                             Toast.LENGTH_SHORT).show();
                     return;
                 }
-                dm.enqueue(request);
+                final long downloadId = dm.enqueue(request);
                 Toast.makeText(context,
                         "Mengunduh " + fileName + " ke Download/AI G",
                         Toast.LENGTH_LONG).show();
+                // v1.7.7 (network patch): DownloadManager gives no
+                // callback of its own — without this, a failed https
+                // download only surfaces in the system notification,
+                // which can arrive late or be missed entirely.
+                watchDownloadCompletion(context, dm, downloadId, fileName);
             } catch (Exception e) {
                 Toast.makeText(context,
                         "Download gagal dimulai: " + e.getMessage(),
                         Toast.LENGTH_LONG).show();
             }
         });
+    }
+
+    // ------------------------------------------------------------------
+    // v1.7.10 — video sementara (tontonan, bukan download).
+    //
+    // Masalah (user 2026-12-08 23:45 WIB): pencet video di chat Muse
+    // selalu menyimpan salinan PERMANEN ke Download/AI G — baik blob
+    // (ditulis manual lewat MediaStore) maupun https (DownloadManager
+    // setDestinationInExternalPublicDir) — dan numpuk sampai memori
+    // HP penuh. Batal pilih pemutar pun filenya tetap kesimpan.
+    // Perbaikan: video yang dibuka buat ditonton (openAfter=true)
+    // ditulis ke folder sementara privat aplikasi, bukan Download
+    // publik; dibersihkan otomatis (24 jam / 500 MB). Download yang
+    // disengaja (tombol download di kartu video, download file biasa,
+    // openAfter=false) TETAP ke Download/AI G — tidak diubah.
+    // File lama yang sudah telanjur ada di Download/AI G TIDAK
+    // dihapus otomatis (tidak bisa dibedakan mana yang dulu dibuka
+    // buat nonton vs yang sengaja diunduh) — user hapus manual.
+    // Bukan patch Putar/Download (patch itu kena stop 2026-12-08
+    // ~00:03 WIB): tidak ada pilihan baru, alur tetap sama —
+    // pencet video → disiapkan → dibuka di pemutar.
+    // ------------------------------------------------------------------
+    /** Subfolder video sementara, dipakai di cache maupun external files. */
+    private static final String TEMP_VIDEO_DIR = "video-temp";
+    /** Video temp lebih tua dari ini dihapus saat aplikasi dibuka. */
+    private static final long TEMP_MAX_AGE_MS = 24L * 60 * 60 * 1000;
+    /** Total ukuran video temp di satu folder; kalau lewat, yang terlama dihapus. */
+    private static final long TEMP_MAX_TOTAL_BYTES = 500L * 1024 * 1024;
+
+    /** Folder video-temp di external cache (fallback: cache internal). */
+    private static File getTempVideoDir(Context context) {
+        File base = context.getExternalCacheDir();
+        if (base == null) {
+            base = context.getCacheDir();
+        }
+        if (base == null) {
+            return null;
+        }
+        File dir = new File(base, TEMP_VIDEO_DIR);
+        if (!dir.mkdirs() && !dir.isDirectory()) {
+            return null;
+        }
+        return dir;
+    }
+
+    /** Nama unik di folder temp supaya dua video bernama sama tidak saling timpa. */
+    private static File uniqueTempFile(File dir, String fileName) {
+        File f = new File(dir, fileName);
+        if (!f.exists()) {
+            return f;
+        }
+        int dot = fileName.lastIndexOf('.');
+        String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+        String ext = dot > 0 ? fileName.substring(dot) : "";
+        for (int i = 1; i < 100; i++) {
+            f = new File(dir, stem + "-" + i + ext);
+            if (!f.exists()) {
+                return f;
+            }
+        }
+        return new File(dir, stem + "-" + System.currentTimeMillis() + ext);
+    }
+
+    /**
+     * Hapus video sementara yang sudah tua / kelebihan kuota.
+     * Dipanggil setiap kali aplikasi dibuka (HomeActivity.onCreate),
+     * jalan di thread latar supaya tidak menahan UI. Hanya menyentuh
+     * ketiga folder video-temp — TIDAK PERNAH Download/AI G.
+     * Aturan: (1) hapus file yang lebih tua dari 24 jam; (2) kalau
+     * total sisa di satu folder masih > 500 MB, hapus yang terlama
+     * dulu sampai <= 500 MB. 24 jam itu sengaja longgar: pemutar
+     * eksternal masih bisa membaca file yang sedang diputar.
+     */
+    public static void cleanupTempVideos(final Context context) {
+        new Thread(() -> {
+            try {
+                Context appCtx = context.getApplicationContext();
+                java.util.List<File> dirs = new java.util.ArrayList<>();
+                File extCache = appCtx.getExternalCacheDir();
+                if (extCache != null) {
+                    dirs.add(new File(extCache, TEMP_VIDEO_DIR));
+                }
+                File intCache = appCtx.getCacheDir();
+                if (intCache != null) {
+                    dirs.add(new File(intCache, TEMP_VIDEO_DIR));
+                }
+                File extFiles = appCtx.getExternalFilesDir(
+                        Environment.DIRECTORY_MOVIES);
+                if (extFiles != null) {
+                    dirs.add(new File(extFiles, TEMP_VIDEO_DIR));
+                }
+                long now = System.currentTimeMillis();
+                for (File dir : dirs) {
+                    cleanupOneTempDir(dir, now);
+                }
+            } catch (Exception ignored) {
+            }
+        }).start();
+    }
+
+    private static void cleanupOneTempDir(File dir, long now) {
+        File[] files = dir.listFiles();
+        if (files == null) {
+            return;
+        }
+        long total = 0;
+        java.util.List<File> keep = new java.util.ArrayList<>();
+        for (File f : files) {
+            if (!f.isFile()) {
+                continue;
+            }
+            if (now - f.lastModified() > TEMP_MAX_AGE_MS) {
+                f.delete();
+            } else {
+                keep.add(f);
+                total += f.length();
+            }
+        }
+        if (total > TEMP_MAX_TOTAL_BYTES) {
+            keep.sort((a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            for (File f : keep) {
+                if (total <= TEMP_MAX_TOTAL_BYTES) {
+                    break;
+                }
+                long len = f.length();
+                if (f.delete()) {
+                    total -= len;
+                }
+            }
+        }
+    }
+
+    /**
+     * v1.7.7 (network patch) — one-shot completion watcher for a
+     * DownloadManager download: toasts the result promptly, with the
+     * failure reason in Indonesian, instead of leaving the user to
+     * discover a failure from the system notification (late or
+     * never). Success toasts too, so a completed download is never
+     * silent either.
+     */
+    private static void watchDownloadCompletion(final Context context,
+                                                final DownloadManager dm,
+                                                final long downloadId,
+                                                final String fileName) {
+        final Context appCtx = context.getApplicationContext();
+        final BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context ctx, Intent intent) {
+                long id = intent.getLongExtra(
+                        DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                if (id != downloadId) {
+                    return;
+                }
+                try {
+                    appCtx.unregisterReceiver(this);
+                } catch (Exception ignored) {
+                }
+                String msg = null;
+                Cursor c = null;
+                try {
+                    c = dm.query(new DownloadManager.Query()
+                            .setFilterById(downloadId));
+                    if (c != null && c.moveToFirst()) {
+                        int status = c.getInt(c.getColumnIndexOrThrow(
+                                DownloadManager.COLUMN_STATUS));
+                        if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                            msg = "Selesai mengunduh " + fileName
+                                    + " — tersimpan di Download/AI G";
+                        } else if (status == DownloadManager.STATUS_FAILED) {
+                            int reason = c.getInt(c.getColumnIndexOrThrow(
+                                    DownloadManager.COLUMN_REASON));
+                            msg = "Download gagal (" + fileName + "): "
+                                    + dmFailReason(reason);
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (c != null) {
+                        c.close();
+                    }
+                }
+                if (msg != null) {
+                    Toast.makeText(appCtx, msg, Toast.LENGTH_LONG).show();
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(
+                DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appCtx.registerReceiver(receiver, filter,
+                        Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                appCtx.registerReceiver(receiver, filter);
+            }
+        } catch (Exception ignored) {
+            // No watcher — the system notification is the fallback.
+        }
+    }
+
+    /** Indonesian text for a DownloadManager failure reason. */
+    private static String dmFailReason(int reason) {
+        switch (reason) {
+            case DownloadManager.ERROR_INSUFFICIENT_SPACE:
+                return "ruang penyimpanan HP penuh";
+            case DownloadManager.ERROR_HTTP_DATA_ERROR:
+            case DownloadManager.ERROR_UNHANDLED_HTTP_CODE:
+                return "server menolak / tautan kedaluwarsa — coba lagi atau buka lewat Chrome";
+            case DownloadManager.ERROR_TOO_MANY_REDIRECTS:
+                return "terlalu banyak pengalihan";
+            case DownloadManager.ERROR_FILE_ERROR:
+                return "gagal menyimpan file";
+            case DownloadManager.ERROR_DEVICE_NOT_FOUND:
+                return "penyimpanan tidak ditemukan";
+            case DownloadManager.ERROR_CANNOT_RESUME:
+                return "unduhan terputus dan tidak bisa dilanjutkan";
+            default:
+                return "koneksi putus atau tidak diketahui — coba lagi";
+        }
     }
 
     // ------------------------------------------------------------------
@@ -236,7 +469,89 @@ public final class DownloadHelper {
             webView.evaluateJavascript(BLOB_HOOK_JS, null);
         } catch (Exception ignored) {
         }
+        try {
+            webView.evaluateJavascript(VIDEO_TAP_JS, null);
+        } catch (Exception ignored) {
+        }
     }
+
+    // ------------------------------------------------------------------
+    // v1.7.7 — video attachments: tap to open in the phone's player
+    // ------------------------------------------------------------------
+    //
+    // Why this exists (user test 2026-12-07 20:43 WIB, AI G v1.7.6):
+    // tapping a video attachment in a Muse chat shows the page's own
+    // player with "Video not found" and a grey play button — the same
+    // video plays fine in desktop Chrome. Muse serves chat attachments
+    // as blob: URLs (see the v1.6.1/1.6.4 notes above), and the
+    // WebView's media pipeline cannot resolve that blob: video source
+    // — the page creates the object URL and the <video> element's
+    // async load loses the race against the page's revoke, exactly
+    // the race the blob-keeper shim already proved real for downloads.
+    // The exact URL scheme is page-internal and not observable from
+    // native code, so instead of guessing at the media stack this
+    // bypasses the broken in-page player entirely: a tap on a video
+    // on a Muse page reads the SAME blob through the proven
+    // JS -> bridge pipeline (the blob-keeper registry keeps the Blob
+    // object alive) and opens the finished file in the phone's own
+    // video player. The chat page itself is untouched — no DOM is
+    // rewritten, no video element is replaced.
+    //
+    // Scope, deliberately narrow:
+    //  - only on muse.ai pages (other sites' videos are untouched);
+    //  - only taps whose target IS a <video> element or a plain
+    //    (non-button, non-link) element inside a container holding a
+    //    <video> — the card's share / download / "..." buttons keep
+    //    working exactly as before (the download button still goes
+    //    through the normal DownloadListener path);
+    //  - if no playable source can be found for the tapped video,
+    //    nothing is intercepted and the page handles the tap as before.
+    private static final String VIDEO_TAP_JS =
+            "(function(){"
+            + "if(window.__aigVideoTap)return;window.__aigVideoTap=true;"
+            + "if(location.hostname.indexOf('muse.ai')<0)return;"
+            // Remember a failed video's source: the error event fires
+            // in the capture phase, before the player shows
+            // "Video not found", and currentSrc may be cleared later.
+            + "document.addEventListener('error',function(e){"
+            + "var t=e.target;"
+            + "if(t&&t.tagName==='VIDEO'){try{"
+            + "if(t.currentSrc)t.setAttribute('data-aig-src',t.currentSrc);"
+            + "}catch(err){}}"
+            + "},true);"
+            + "function fileNameOf(card){"
+            + "try{var as=(card||document).querySelectorAll('a[download]');"
+            + "for(var i=0;i<as.length;i++){var d=as[i].getAttribute('download')||'';"
+            + "if(/\\.mp4$/i.test(d))return d;}}catch(e){}"
+            + "try{var re=/[\\w\\-.]+\\.mp4\\b/gi;"
+            + "var txt=((card||document.body).innerText||'');"
+            + "var m=txt.match(re);"
+            + "if(m&&m.length)return m[m.length-1].trim();}catch(e){}"
+            + "return 'video.mp4';}"
+            + "function srcOf(video,card){"
+            + "try{var s=video.getAttribute('data-aig-src');if(s)return s;}catch(e){}"
+            + "try{if(video.currentSrc)return video.currentSrc;}catch(e){}"
+            + "try{var so=video.querySelector('source');if(so&&so.src)return so.src;}catch(e){}"
+            + "try{var a=(card||document).querySelector('a[download]');"
+            + "if(a&&a.href)return a.href;}catch(e){}"
+            + "return '';}"
+            + "document.addEventListener('click',function(e){"
+            + "var t=e.target;if(!t||!t.closest)return;"
+            // Buttons and links keep their own behaviour (share,
+            // download, "..." menu on the attachment card).
+            + "if(t.closest('button,a,input,select,textarea'))return;"
+            + "var v=t.closest('video');"
+            + "if(!v){var p=t;"
+            + "for(var i=0;i<3&&p;i++){p=p.parentElement;"
+            + "if(p&&p.querySelector){var f=p.querySelector('video');"
+            + "if(f){v=f;break;}}}}"
+            + "if(!v)return;"
+            + "var card=v.parentElement;"
+            + "var src=srcOf(v,card);if(!src)return;"
+            + "e.preventDefault();e.stopPropagation();"
+            + "try{window.AiGBlobDownload.openVideo(src,fileNameOf(card));}catch(err){}"
+            + "},true);"
+            + "})();";
 
     /** Base64 chars per bridge call. Must stay a multiple of 4. */
     private static final int BLOB_CHUNK_CHARS = 512 * 1024;
@@ -244,13 +559,40 @@ public final class DownloadHelper {
     private static void startBlobDownload(Context context, WebView webView,
                                           String blobUrl, String contentDisposition,
                                           String mimeType) {
+        String fileName = URLUtil.guessFileName(blobUrl, contentDisposition, mimeType);
+        if (fileName == null || fileName.isEmpty()) {
+            fileName = "download";
+        }
+        fileName = sanitizeFileName(fileName, mimeType);
+        runBlobReader(context, webView, blobUrl, fileName, mimeType, false);
+    }
+
+    /**
+     * v1.7.7 — open a tapped video attachment in the phone's player.
+     * Same blob-reader pipeline as a download, but the finished file
+     * is opened with ACTION_VIEW instead of only being saved.
+     * Called from the BlobBridge (openVideo) with the blob: URL the
+     * page's own <video> element points at.
+     */
+    private static void startBlobOpenVideo(Context context, WebView webView,
+                                           String blobUrl, String fileName) {
+        if (fileName == null || fileName.isEmpty()) {
+            fileName = "video.mp4";
+        }
+        fileName = sanitizeFileName(fileName, "video/mp4");
+        if (fileName.indexOf('.') < 0) {
+            fileName = fileName + ".mp4";
+        }
+        runBlobReader(context, webView, blobUrl, fileName, "video/mp4", true);
+    }
+
+    /** Shared blob reader: download (openAfter=false) or download-and-open (true). */
+    private static void runBlobReader(Context context, WebView webView,
+                                      String blobUrl, String fileName,
+                                      String mimeType, boolean openAfter) {
         try {
-            String fileName = URLUtil.guessFileName(blobUrl, contentDisposition, mimeType);
-            if (fileName == null || fileName.isEmpty()) {
-                fileName = "download";
-            }
-            fileName = sanitizeFileName(fileName, mimeType);
             final String id = UUID.randomUUID().toString();
+            final String startFn = openAfter ? "startOpen" : "start";
             // JSONObject.quote() gives a safely-escaped JS string literal.
             // v1.6.4 reader order — registry first, fetch second, direct
             // https link third (see class javadoc for why fetch alone
@@ -296,8 +638,25 @@ public final class DownloadHelper {
                     + "if(/\\.(apk|pdf|jpe?g|png|webp|gif|mp4|mov|zip|docx?|xlsx?|pptx?|txt|mp3|glb)$/i.test(d))return d;}}catch(e){}"
                     + "return null;}"
                     + "try{var rn=findRealName();if(rn)fileName=rn;}catch(e){}"
+                    // v1.7.7 (network patch): tell the bridge the read
+                    // has STARTED, right now — before FileReader does
+                    // its (slow, silent) work. Without this the user
+                    // sees nothing from tap until the whole file has
+                    // been read as base64, and a stalled read looks
+                    // exactly like a dead tap until the late failure
+                    // toast. started() toasts immediately and arms
+                    // the watchdog (see BlobBridge).
+                    + "try{window.AiGBlobDownload.started(id,blobUrl,fileName,mime," + openAfter + ");}catch(e){}"
                     + "function readBlob(blob){"
                     + "var reader=new FileReader();"
+                    // v1.7.7 (network patch): FileReader progress
+                    // proves the read is alive — each tick resets the
+                    // watchdog, so a slow-but-working read is never
+                    // killed. Throttled to ~1 call/second.
+                    + "var lastProg=0;"
+                    + "reader.onprogress=function(ev){"
+                    + "try{var now=Date.now();if(now-lastProg>1000){lastProg=now;"
+                    + "window.AiGBlobDownload.progress(id);}}catch(e){}};"
                     + "reader.onload=function(){"
                     + "var b64=String(reader.result).split(',')[1]||'';"
                     + "var CH=" + BLOB_CHUNK_CHARS + ";"
@@ -307,7 +666,7 @@ public final class DownloadHelper {
                     // served as application/vnd.android.package-archive)
                     // gets the right extension from sanitizeFileName.
                     + "var mt=(blob&&blob.type)?blob.type:mime;"
-                    + "window.AiGBlobDownload.start(id,fileName,mt,total);"
+                    + "window.AiGBlobDownload." + startFn + "(id,fileName,mt,total);"
                     + "for(var i=0;i<total;i++){"
                     + "window.AiGBlobDownload.chunk(id,i,b64.substring(i*CH,(i+1)*CH));}"
                     + "window.AiGBlobDownload.finish(id);};"
@@ -324,7 +683,7 @@ public final class DownloadHelper {
                     + "function fail(){"
                     + "if(!tryDirect()){"
                     + "window.AiGBlobDownload.error(id,"
-                    + "'tidak bisa mengambil file — coba download lewat Chrome');}}"
+                    + "'File tidak bisa diambil dari halaman — mungkin sudah kedaluwarsa. Coba ketuk lagi, atau download lewat Chrome');}}"
                     + "try{var kept=(window.__aigBlobs&&window.__aigBlobs[blobUrl])||null;"
                     + "if(kept){readBlob(kept);return;}}catch(e){}"
                     + "fetch(blobUrl).then(function(r){"
@@ -373,14 +732,16 @@ public final class DownloadHelper {
         String mimeType;
         final OutputStream out;
         int receivedChunks;
+        final boolean openAfter; // v1.7.7: open in the system player when done
 
         BlobSession(String fileName, String mimeType, Uri mediaStoreUri, File file,
-                    OutputStream out) {
+                    OutputStream out, boolean openAfter) {
             this.fileName = fileName;
             this.mimeType = mimeType;
             this.mediaStoreUri = mediaStoreUri;
             this.file = file;
             this.out = out;
+            this.openAfter = openAfter;
         }
     }
 
@@ -388,9 +749,240 @@ public final class DownloadHelper {
         private final Context appContext;
         private final Handler mainHandler = new Handler(Looper.getMainLooper());
         private final Map<String, BlobSession> sessions = new HashMap<>();
+        // v1.7.7: the WebView this bridge belongs to, for re-running
+        // the blob reader when a video is tapped. Weak so the bridge
+        // can never keep a destroyed WebView alive.
+        private final java.lang.ref.WeakReference<WebView> webViewRef;
 
-        BlobBridge(Context context) {
+        BlobBridge(Context context, WebView webView) {
             this.appContext = context.getApplicationContext();
+            this.webViewRef = new java.lang.ref.WeakReference<>(webView);
+        }
+
+        // --------------------------------------------------------------
+        // v1.7.7 (network patch) — watchdog + retry for blob downloads.
+        //
+        // Why (user test 2026-12-07 21:01 WIB): downloads sometimes
+        // fail and the failure toast arrives LATE. Root cause, read
+        // from this file: the blob reader has no timeout and no
+        // progress at all. evaluateJavascript() is async with no
+        // callback, and start() only fires inside FileReader.onload —
+        // i.e. AFTER the whole blob has been read into memory as a
+        // base64 string. From tap until then the user sees nothing;
+        // if the read stalls (busy renderer, slow FileReader, blob
+        // already revoked after the 5-minute shim window) there is
+        // only silence, then a late failure toast. There is also no
+        // retry anywhere: one failure is a dead end.
+        // Fix: (1) JS calls started() the moment the read begins, so
+        // the user gets an instant "Menyiapkan file…" toast;
+        // (2) a 45 s watchdog from started() fails fast with an
+        // honest message instead of silence; (3) a 30 s stall
+        // watchdog while chunks are flowing; (4) FileReader
+        // onprogress resets the watchdog, so a slow-but-alive read
+        // is never killed; (5) one automatic retry for blob
+        // failures; (6) failure messages say what happened, in
+        // Indonesian.
+        // Honest limit: the English "Failed to download file" toast
+        // in the user's screenshot is Muse's own page toast, not
+        // this app's — the app cannot change the page's toast. The
+        // fix on our side is failing fast, retrying once, and giving
+        // feedback immediately.
+        // --------------------------------------------------------------
+        private static final long BLOB_START_TIMEOUT_MS = 45_000;
+        private static final long BLOB_STALL_TIMEOUT_MS = 30_000;
+        /** Max attempts per file: 1 try + 1 retry. */
+        private static final int BLOB_MAX_ATTEMPTS = 2;
+
+        private final Object watchdogLock = new Object();
+        private final Map<String, Runnable> watchdogs = new HashMap<>();
+        private final Map<String, PendingRetry> pending = new HashMap<>();
+        private final Map<String, Integer> blobAttempts = new HashMap<>();
+        private final Set<String> deadIds = new HashSet<>();
+
+        /** Everything a retry needs to re-run one blob read. */
+        private static final class PendingRetry {
+            final String blobUrl;
+            final String fileName;
+            final String mimeType;
+            final boolean openAfter;
+
+            PendingRetry(String blobUrl, String fileName, String mimeType,
+                         boolean openAfter) {
+                this.blobUrl = blobUrl;
+                this.fileName = fileName;
+                this.mimeType = mimeType;
+                this.openAfter = openAfter;
+            }
+
+            String key() {
+                return blobUrl + "\n" + fileName;
+            }
+        }
+
+        private void armWatchdog(final String id, long delayMs, final Runnable action) {
+            synchronized (watchdogLock) {
+                Runnable old = watchdogs.remove(id);
+                if (old != null) {
+                    mainHandler.removeCallbacks(old);
+                }
+                final Runnable wrapped = () -> {
+                    synchronized (watchdogLock) {
+                        watchdogs.remove(id);
+                    }
+                    action.run();
+                };
+                watchdogs.put(id, wrapped);
+                mainHandler.postDelayed(wrapped, delayMs);
+            }
+        }
+
+        private void cancelWatchdog(String id) {
+            synchronized (watchdogLock) {
+                Runnable r = watchdogs.remove(id);
+                if (r != null) {
+                    mainHandler.removeCallbacks(r);
+                }
+            }
+        }
+
+        private void armStallWatchdog(final String id) {
+            armWatchdog(id, BLOB_STALL_TIMEOUT_MS, () -> onStallTimeout(id));
+        }
+
+        /**
+         * v1.7.7 — JS calls this the moment a blob read begins.
+         * Immediate feedback (the tap registered) + arms the start
+         * watchdog so a stalled read fails fast instead of staying
+         * silent until a late failure toast.
+         */
+        @JavascriptInterface
+        public void started(final String id, final String blobUrl,
+                            final String fileName, final String mimeType,
+                            final boolean openAfter) {
+            synchronized (watchdogLock) {
+                pending.put(id, new PendingRetry(blobUrl, fileName, mimeType, openAfter));
+            }
+            toast(openAfter ? "Menyiapkan video…" : "Menyiapkan file…");
+            armWatchdog(id, BLOB_START_TIMEOUT_MS, () -> onStartTimeout(id));
+        }
+
+        /**
+         * v1.7.7 — FileReader progress tick (throttled to ~1/s in
+         * JS). Proves the read is alive: resets the watchdog so a
+         * slow-but-working read is never killed for being slow.
+         */
+        @JavascriptInterface
+        public void progress(String id) {
+            synchronized (sessions) {
+                if (sessions.containsKey(id)) {
+                    return; // chunks flowing — the stall watchdog owns it now
+                }
+            }
+            synchronized (watchdogLock) {
+                if (!pending.containsKey(id) || deadIds.contains(id)) {
+                    return;
+                }
+            }
+            armWatchdog(id, BLOB_START_TIMEOUT_MS, () -> onStartTimeout(id));
+        }
+
+        /** Start watchdog fired: the read never produced start(). */
+        private void onStartTimeout(final String id) {
+            synchronized (sessions) {
+                if (sessions.containsKey(id)) {
+                    return; // started after all — the stall watchdog owns it
+                }
+            }
+            PendingRetry ctx;
+            synchronized (watchdogLock) {
+                ctx = pending.remove(id);
+                if (ctx != null) {
+                    deadIds.add(id);
+                    boundDeadIds();
+                }
+            }
+            if (ctx == null) {
+                return;
+            }
+            if (tryRetry(ctx)) {
+                return;
+            }
+            toast("Download kehabisan waktu — koneksi lambat atau file sudah tidak tersedia. Coba lagi.");
+        }
+
+        /** Stall watchdog fired: chunks stopped flowing mid-download. */
+        private void onStallTimeout(final String id) {
+            BlobSession s;
+            synchronized (sessions) {
+                s = sessions.remove(id);
+            }
+            PendingRetry ctx;
+            synchronized (watchdogLock) {
+                ctx = pending.remove(id);
+                if (ctx != null) {
+                    deadIds.add(id);
+                    boundDeadIds();
+                }
+            }
+            if (s == null && ctx == null) {
+                return;
+            }
+            if (s != null) {
+                closeAndDeleteQuietly(s);
+            }
+            if (ctx != null && tryRetry(ctx)) {
+                return;
+            }
+            toast("Download berhenti di tengah jalan — koneksi putus. Coba lagi dari tombol download.");
+        }
+
+        private void boundDeadIds() {
+            if (deadIds.size() > 100) {
+                deadIds.clear();
+            }
+        }
+
+        /**
+         * One automatic retry for a failed blob download/video.
+         * Returns true if a retry was scheduled. Bounded: at most
+         * one retry per file (2 attempts total), so a permanently
+         * gone blob fails fast instead of looping.
+         */
+        private boolean tryRetry(final PendingRetry ctx) {
+            final String key = ctx.key();
+            synchronized (watchdogLock) {
+                int n = blobAttempts.getOrDefault(key, 0);
+                if (n >= BLOB_MAX_ATTEMPTS - 1) {
+                    blobAttempts.remove(key);
+                    return false;
+                }
+                blobAttempts.put(key, n + 1);
+            }
+            toast("Koneksi lambat — mencoba lagi…");
+            mainHandler.postDelayed(() -> {
+                WebView wv = webViewRef.get();
+                if (wv != null) {
+                    runBlobReader(appContext, wv, ctx.blobUrl, ctx.fileName,
+                            ctx.mimeType, ctx.openAfter);
+                }
+            }, 1500);
+            return true;
+        }
+
+        /** Close the stream and delete the partial file, no toast. */
+        private void closeAndDeleteQuietly(BlobSession s) {
+            try {
+                s.out.close();
+            } catch (Exception ignored) {
+            }
+            try {
+                if (s.mediaStoreUri != null) {
+                    appContext.getContentResolver().delete(s.mediaStoreUri, null, null);
+                } else if (s.file != null) {
+                    s.file.delete();
+                }
+            } catch (Exception ignored) {
+            }
         }
 
         private void toast(final String msg) {
@@ -400,6 +992,22 @@ public final class DownloadHelper {
 
         @JavascriptInterface
         public void start(String id, String fileName, String mimeType, int totalChunks) {
+            startInternal(id, fileName, mimeType, totalChunks, false);
+        }
+
+        /** v1.7.7: same as start(), but the finished file is opened in the system player. */
+        @JavascriptInterface
+        public void startOpen(String id, String fileName, String mimeType, int totalChunks) {
+            startInternal(id, fileName, mimeType, totalChunks, true);
+        }
+
+        private void startInternal(String id, String fileName, String mimeType,
+                                   int totalChunks, final boolean openAfter) {
+            synchronized (watchdogLock) {
+                if (deadIds.contains(id)) {
+                    return; // watchdog already timed this id out — ignore the late start
+                }
+            }
             synchronized (sessions) {
                 try {
                     fileName = sanitizeFileName(
@@ -411,7 +1019,20 @@ public final class DownloadHelper {
                     Uri uri = null;
                     File file = null;
                     OutputStream out;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    if (openAfter) {
+                        // v1.7.10: video yang dibuka buat DITONTON tidak
+                        // masuk Download publik — tulis ke video-temp di
+                        // cache, dihapus otomatis (cleanupTempVideos).
+                        // Download yang disengaja (openAfter=false)
+                        // tetap ke Download/AI G seperti biasa.
+                        File dir = getTempVideoDir(appContext);
+                        if (dir == null) {
+                            throw new Exception(
+                                    "Gagal membuat folder video sementara");
+                        }
+                        file = uniqueTempFile(dir, fileName);
+                        out = new FileOutputStream(file);
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         ContentValues values = new ContentValues();
                         values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
                         values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
@@ -437,14 +1058,34 @@ public final class DownloadHelper {
                         file = new File(dir, fileName);
                         out = new FileOutputStream(file);
                     }
-                    sessions.put(id, new BlobSession(fileName, mimeType, uri, file, out));
+                    sessions.put(id, new BlobSession(fileName, mimeType, uri, file, out, openAfter));
                     // Toast here (v1.6.8), not in startBlobDownload: by
                     // now the page-side JS has resolved the real
                     // attachment filename when it could, so the user
                     // sees the real name instead of the guessed UUID.bin.
-                    toast("Mengunduh " + fileName + " ke Download/AI G");
+                    // v1.7.7: for a tapped video the file opens right
+                    // after it finishes, so say that instead.
+                    toast(openAfter
+                            ? "Membuka " + fileName + " di pemutar video..."
+                            : "Mengunduh " + fileName + " ke Download/AI G");
                 } catch (Exception e) {
                     toast("Download gagal: " + e.getMessage());
+                }
+            }
+            // v1.7.7 (network patch): the read produced data — the
+            // start watchdog is done; the stall watchdog takes over
+            // while chunks flow. On failure the pending retry context
+            // is dropped (startInternal already told the user).
+            cancelWatchdog(id);
+            boolean started;
+            synchronized (sessions) {
+                started = sessions.containsKey(id);
+            }
+            if (started) {
+                armStallWatchdog(id);
+            } else {
+                synchronized (watchdogLock) {
+                    pending.remove(id);
                 }
             }
         }
@@ -463,8 +1104,12 @@ public final class DownloadHelper {
                 } catch (Exception e) {
                     sessions.remove(id);
                     failLocked(id, s, "Gagal menulis file: " + e.getMessage());
+                    return;
                 }
             }
+            // v1.7.7 (network patch): data is flowing — reset the
+            // stall watchdog so a long download is never killed.
+            armStallWatchdog(id);
         }
 
         @JavascriptInterface
@@ -472,6 +1117,15 @@ public final class DownloadHelper {
             BlobSession s;
             synchronized (sessions) {
                 s = sessions.remove(id);
+            }
+            // v1.7.7 (network patch): done — no watchdog, no retry
+            // state left behind for this file.
+            cancelWatchdog(id);
+            synchronized (watchdogLock) {
+                PendingRetry ctx = pending.remove(id);
+                if (ctx != null) {
+                    blobAttempts.remove(ctx.key());
+                }
             }
             if (s == null) {
                 return;
@@ -484,7 +1138,161 @@ public final class DownloadHelper {
             // v1.6.8: fix a misnamed download from its content before
             // telling the user it is done (see maybeFixExtension).
             maybeFixExtension(s);
+            if (s.openAfter) {
+                // v1.7.7: tapped video — open the finished file in the
+                // phone's video player instead of only saving it.
+                openVideoFile(s);
+                return;
+            }
             toast("Selesai mengunduh " + s.fileName + " — tersimpan di Download/AI G");
+        }
+
+        /**
+         * v1.7.7 — entry point from the video-tap shim (VIDEO_TAP_JS).
+         * src is the <video> element's source: usually a blob: URL
+         * (read through the same pipeline as a download, then opened),
+         * sometimes a direct https URL (DownloadManager, then opened
+         * when the download completes). Any other scheme (e.g. a raw
+         * sandbox:// URL the page never resolved) cannot be opened —
+         * the user is told to use the card's download button instead.
+         * Runs on a bridge thread; all UI / WebView work is posted.
+         */
+        @JavascriptInterface
+        public void openVideo(final String src, final String fileName) {
+            if (src == null || src.isEmpty()) {
+                toast("Video tidak bisa dibuka — coba tombol download di video.");
+                return;
+            }
+            if (src.startsWith("blob:")) {
+                mainHandler.post(() -> {
+                    WebView wv = webViewRef.get();
+                    if (wv == null) {
+                        toast("Video tidak bisa dibuka — coba lagi.");
+                        return;
+                    }
+                    startBlobOpenVideo(appContext, wv, src, fileName);
+                });
+                return;
+            }
+            if (src.startsWith("http://") || src.startsWith("https://")) {
+                mainHandler.post(() -> downloadAndOpenVideo(src, fileName));
+                return;
+            }
+            toast("Video tidak bisa dibuka langsung — coba tombol download di video.");
+        }
+
+        /** v1.7.7 — https video source: DownloadManager, auto-open on completion. */
+        private void downloadAndOpenVideo(final String url, final String fileName) {
+            try {
+                String safeName = sanitizeFileName(
+                        fileName == null || fileName.isEmpty() ? "video.mp4" : fileName,
+                        "video/mp4");
+                if (safeName.indexOf('.') < 0) {
+                    safeName = safeName + ".mp4";
+                }
+                DownloadManager.Request request =
+                        new DownloadManager.Request(Uri.parse(url));
+                request.setTitle(safeName);
+                request.setDescription("AI G — mengunduh video...");
+                request.setMimeType("video/mp4");
+                request.setAllowedNetworkTypes(
+                        DownloadManager.Request.NETWORK_WIFI
+                                | DownloadManager.Request.NETWORK_MOBILE);
+                request.setNotificationVisibility(
+                        DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                // v1.7.10: video tontonan JANGAN masuk galeri
+                // (allowScanningByMediaScanner dihapus) dan JANGAN ke
+                // Download publik — tujuannya folder sementara privat
+                // aplikasi, dihapus otomatis oleh cleanupTempVideos.
+                // Download yang disengaja tetap ke Download/AI G
+                // (lihat attach() / directUrl()).
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) {
+                    request.addRequestHeader("Cookie", cookie);
+                }
+                request.setDestinationInExternalFilesDir(
+                        appContext, Environment.DIRECTORY_MOVIES,
+                        TEMP_VIDEO_DIR + "/" + safeName);
+                DownloadManager dm = (DownloadManager)
+                        appContext.getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm == null) {
+                    toast("Download tidak tersedia di HP ini.");
+                    return;
+                }
+                final long downloadId = dm.enqueue(request);
+                toast("Mengunduh " + safeName + " — video dibuka setelah selesai");
+                final BroadcastReceiver receiver = new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context ctx, Intent intent) {
+                        long id = intent.getLongExtra(
+                                DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                        if (id != downloadId) {
+                            return;
+                        }
+                        try {
+                            appContext.unregisterReceiver(this);
+                        } catch (Exception ignored) {
+                        }
+                        Uri uri = dm.getUriForDownloadedFile(downloadId);
+                        if (uri == null) {
+                            toast("Video tidak bisa dibuka — coba tombol download di video.");
+                            return;
+                        }
+                        openVideoUri(uri, "video/mp4");
+                    }
+                };
+                IntentFilter filter = new IntentFilter(
+                        DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appContext.registerReceiver(receiver, filter,
+                            Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    appContext.registerReceiver(receiver, filter);
+                }
+            } catch (Exception e) {
+                toast("Video gagal diunduh: " + e.getMessage());
+            }
+        }
+
+        /** v1.7.7 — open a finished video file in the system player. */
+        private void openVideoFile(final BlobSession s) {
+            mainHandler.post(() -> {
+                try {
+                    Uri uri = s.mediaStoreUri;
+                    if (uri == null && s.file != null) {
+                        uri = FileProvider.getUriForFile(appContext,
+                                appContext.getPackageName() + ".fileprovider", s.file);
+                    }
+                    if (uri == null) {
+                        // v1.7.10: file temp — tidak ada di Download/AI G,
+                        // jadi jangan arahkan ke UNDUHAN.
+                        toast("Video tidak bisa dibuka — coba tombol download di video.");
+                        return;
+                    }
+                    String mime = s.mimeType;
+                    if (mime == null || mime.isEmpty()
+                            || "application/octet-stream".equalsIgnoreCase(mime)) {
+                        mime = "video/mp4";
+                    }
+                    openVideoUri(uri, mime);
+                } catch (Exception e) {
+                    toast("Video tidak bisa dibuka — coba tombol download di video.");
+                }
+            });
+        }
+
+        private void openVideoUri(final Uri uri, final String mime) {
+            try {
+                Intent view = new Intent(Intent.ACTION_VIEW);
+                view.setDataAndType(uri, mime);
+                view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_ACTIVITY_NEW_TASK);
+                appContext.startActivity(view);
+            } catch (ActivityNotFoundException e) {
+                toast("Tidak ada pemutar video di HP ini.");
+            } catch (Exception e) {
+                toast("Video tidak bisa dibuka — coba tombol download di video.");
+            }
         }
 
         /**
@@ -566,6 +1374,14 @@ public final class DownloadHelper {
          */
         @JavascriptInterface
         public void directUrl(final String id, final String url, final String fileName) {
+            // v1.7.7 (network patch): the blob path is abandoned for
+            // a direct https download — DownloadManager owns it now,
+            // so cancel this id's watchdog (no spurious timeout toast)
+            // and drop its retry context.
+            cancelWatchdog(id);
+            synchronized (watchdogLock) {
+                pending.remove(id);
+            }
             mainHandler.post(() -> {
                 try {
                     String safeName = sanitizeFileName(
@@ -603,31 +1419,41 @@ public final class DownloadHelper {
 
         @JavascriptInterface
         public void error(String id, String message) {
+            cancelWatchdog(id);
             BlobSession s;
             synchronized (sessions) {
                 s = sessions.remove(id);
             }
-            if (s == null) {
-                toast("Download gagal: " + message);
+            PendingRetry ctx;
+            synchronized (watchdogLock) {
+                ctx = pending.remove(id);
+                if (ctx != null) {
+                    deadIds.add(id);
+                    boundDeadIds();
+                }
+            }
+            if (s != null) {
+                closeAndDeleteQuietly(s);
+            }
+            // v1.7.7 (network patch): one automatic retry for a blob
+            // failure; only when the retry is exhausted does the user
+            // get the final failure toast.
+            if (ctx != null && tryRetry(ctx)) {
                 return;
             }
-            failLocked(id, s, message);
+            toast("Download gagal: " + message);
         }
 
         /** Close the stream and delete the partial file. Caller must already hold the lock or own the session. */
         private void failLocked(String id, BlobSession s, String message) {
-            try {
-                s.out.close();
-            } catch (Exception ignored) {
+            cancelWatchdog(id);
+            // A write failure (e.g. disk full) is not a connection
+            // problem — drop the retry context so the stall watchdog
+            // cannot later retry it as if the connection had dropped.
+            synchronized (watchdogLock) {
+                pending.remove(id);
             }
-            try {
-                if (s.mediaStoreUri != null) {
-                    appContext.getContentResolver().delete(s.mediaStoreUri, null, null);
-                } else if (s.file != null) {
-                    s.file.delete();
-                }
-            } catch (Exception ignored) {
-            }
+            closeAndDeleteQuietly(s);
             toast("Download gagal: " + message);
         }
     }

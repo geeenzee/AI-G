@@ -120,7 +120,7 @@ public final class ProxySettings {
         return p == null ? "" : p;
     }
 
-    /** Persist the whole proxy form at once (called by the drawer "Simpan" button). */
+    /** Persist the whole proxy form at once (called by the Saya PROXY "Simpan" button). */
     public static void save(Context ctx, boolean enabled, String host, int port,
                             String user, String pass) {
         SharedPreferences.Editor e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();

@@ -23,6 +23,13 @@ import android.widget.Toast;
  * since API 28 (Android 9). On Android 7/8 the suffix call is
  * skipped, so on those old devices the extra accounts fall back to
  * the shared session, like the combined flavor's Google sharing.
+ *
+ * v1.7.12 — slot 4–10 (index 3–9): satu class generik SlotActivity
+ * + satu activity-alias per (site, slot) di manifest (mis. alias
+ * "Muse4Activity", proses ":muse4"). Maks 10 akun per site — manifest
+ * butuh satu alias per slot, jadi "tanpa batas" tidak mungkin tanpa
+ * refactor sesi yang jauh lebih besar. Lihat WorkspaceStore.
+ * MAX_ACCOUNTS_PER_SITE dan BUILD-LOG §v1.7.12.
  */
 public final class AccountRouter {
 
@@ -49,6 +56,7 @@ public final class AccountRouter {
             case "google": cls = "Google" + suffix + "Activity"; break;
             case "grok":   cls = "Grok" + suffix + "Activity"; break;
             case "dola":   cls = "Dola" + suffix + "Activity"; break;
+            case "gpt":    cls = "Gpt" + suffix + "Activity"; break; // v1.7.9
             default: return null;
         }
         try {
@@ -56,6 +64,33 @@ public final class AccountRouter {
         } catch (ClassNotFoundException e) {
             return null;
         }
+    }
+
+    /**
+     * v1.7.12 — alias name for a slot-4+ account (index 3–9), e.g.
+     * ("muse", 3) → "Muse4Activity". The alias targets SlotActivity
+     * and runs in its own process (":muse4"). Null for unknown sites.
+     */
+    public static String slotAliasName(String siteId, int index) {
+        if (index < 3) return null;
+        String n = String.valueOf(index + 1);
+        switch (siteId) {
+            case "muse":   return "Muse" + n + "Activity";
+            case "flow":   return "Flow" + n + "Activity";
+            case "gemini": return "Gemini" + n + "Activity";
+            case "google": return "Google" + n + "Activity";
+            case "grok":   return "Grok" + n + "Activity";
+            case "dola":   return "Dola" + n + "Activity";
+            case "gpt":    return "Gpt" + n + "Activity";
+            default: return null;
+        }
+    }
+
+    /** Component (alias) that hosts a slot-4+ account; null for index < 3 or unknown site. */
+    public static android.content.ComponentName slotComponent(Context ctx, String siteId, int index) {
+        String alias = slotAliasName(siteId, index);
+        if (alias == null) return null;
+        return new android.content.ComponentName(ctx.getPackageName(), "com.muse.web." + alias);
     }
 
     /**
@@ -78,6 +113,33 @@ public final class AccountRouter {
             i.putExtra(EXTRA_PREV_ACCOUNT, prev);
             i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             ctx.startActivity(i);
+            return;
+        }
+        // v1.7.12 — index 3–9 (akun ke-4 s.d. ke-10): SlotActivity
+        // generik lewat activity-alias (proses sendiri per slot).
+        if (index >= 3) {
+            android.content.ComponentName alias = slotComponent(ctx, siteId, index);
+            if (alias != null) {
+                Intent i = new Intent();
+                i.setComponent(alias);
+                i.putExtra(SlotActivity.EXTRA_SLOT_SITE, siteId);
+                i.putExtra(SlotActivity.EXTRA_SLOT_INDEX, index);
+                i.putExtra(EXTRA_PREV_ACCOUNT, prev);
+                i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                ctx.startActivity(i);
+                return;
+            }
+            // Alias tidak ada (site custom tanpa alias): jangan tampilkan
+            // slot palsu — kembali ke MainActivity dan beri tahu.
+            Intent i = new Intent(ctx, MainActivity.class);
+            i.putExtra(WorkspaceStore.EXTRA_SITE_ID, siteId);
+            i.putExtra(WorkspaceStore.EXTRA_ACCOUNT_CHOOSER, true);
+            i.putExtra(EXTRA_PREV_ACCOUNT, prev);
+            i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            ctx.startActivity(i);
+            Toast.makeText(ctx, "Akun ini tidak bisa dipisah prosesnya — "
+                            + "ganti akun lewat menu akun di halaman situsnya.",
+                    Toast.LENGTH_LONG).show();
             return;
         }
         Class<?> cls = accountActivityClass(siteId, index);

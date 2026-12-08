@@ -160,7 +160,7 @@ public final class CloudSync {
     /**
      * v1.5.2 — ask Google which scopes a token actually carries
      * (tokeninfo endpoint). Called only when Drive answers 401/403,
-     * so the drawer can show the REAL reason instead of a blind
+     * so Saya can show the REAL reason instead of a blind
      * "403, coba lagi". Best effort: never throws. The short scope
      * names are stored in sync prefs ("token_scopes") and shown by
      * statusText(); the full list is returned to the caller.
@@ -202,7 +202,7 @@ public final class CloudSync {
         }
     }
 
-    /** One-line sync status for the workspace drawer. Never claims cloud when it is not. */
+    /** One-line sync status for the Saya tab. Never claims cloud when it is not. */
     public static String statusText(Context ctx) {
         ProfileStore.Profile p = ProfileStore.getActiveProfile(ctx);
         if (p == null) return "Sinkronisasi: belum login.";
@@ -497,7 +497,7 @@ public final class CloudSync {
                 String msg = "Google menolak akses Drive (" + code + ")"
                         + (why.isEmpty() ? "" : ": " + why)
                         + (scopes != null ? " Token scope: " + scopes + "." : "")
-                        + " Token lama sudah dihapus — pencet \"Izinkan Drive\" di drawer, "
+                        + " Token lama sudah dihapus — pencet \"Izinkan Drive\" di Saya, "
                         + "izinkan, lalu Sinkronkan.";
                 throw new Exception(msg);
             }

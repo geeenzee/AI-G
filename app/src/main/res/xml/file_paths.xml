@@ -4,4 +4,9 @@
      installer / viewer can open files from it. -->
 <paths>
     <external-path name="ai-g-downloads" path="Download/AI G/" />
+    <!-- v1.7.10: video sementara (tontonan) di cache / external files —
+         pemutar eksternal membukanya lewat FileProvider. -->
+    <cache-path name="video-temp-internal" path="video-temp/" />
+    <external-cache-path name="video-temp" path="video-temp/" />
+    <external-files-path name="video-temp-dm" path="Movies/video-temp/" />
 </paths>

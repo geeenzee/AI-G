@@ -9,7 +9,19 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- v1.6.6: lets the app ask the system for the "install unknown
          apps" permission so an APK from the in-app downloads list can
-         be installed via the system installer. -->
+         be installed via the system installer.
+         v1.7.8 KEPUTUSAN (2026-12-07): permission ini SENGAJA
+         DIPERTAHANKAN meski Play Protect mem-flag-nya. Android 8+
+         WAJIB punya permission ini supaya app bisa memakai
+         ACTION_VIEW/PackageInstaller (Google Play docs) dan supaya
+         AI G muncul di Settings > Install unknown apps — tanpa
+         permission ini, canRequestPackageInstalls() selalu false dan
+         installer sistem memblokir total (tidak ada toggle untuk
+         di-allow). Jadi menghapusnya = fitur install APK dari
+         UNDUHAN MATI, bukan "tinggal allow sekali". Flow-nya sudah
+         benar sejak v1.6.6: system installer + allow sekali di awal.
+         Play Protect-friendliness v1.7.8 didapat dari RELEASE signing
+         (bukan debug key), bukan dari menghapus permission. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -39,6 +51,17 @@
             android:exported="true"
             android:launchMode="singleTask">
         </activity>
+        <!-- v1.7.9: home baru (Pesan | Kontak | Saya) + chat room grup. -->
+        <activity
+            android:name=".HomeActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false">
+        </activity>
+        <activity
+            android:name=".GroupChatActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false">
+        </activity>
         <!-- v1.4.2: account 2/3 of every site — each in its OWN process
              with its own WebView data directory suffix (see MuseWebApp),
              so e.g. Muse AI 2 is a genuinely separate Muse login from
@@ -55,6 +78,71 @@
         <activity android:name=".Grok3Activity" android:process=":grok3" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
         <activity android:name=".Dola2Activity" android:process=":dola2" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
         <activity android:name=".Dola3Activity" android:process=":dola3" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <!-- v1.7.9: ChatGPT akun 2/3 (proses sendiri, seperti site lain). -->
+        <activity android:name=".Gpt2Activity" android:process=":gpt2" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity android:name=".Gpt3Activity" android:process=":gpt3" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+
+        <!-- v1.7.13: deklarasi target untuk 49 activity-alias slot 4-10
+             di bawah — TANPA ini package parser Android menolak APK
+             ("problem parsing the package", v1.7.12). Tanpa
+             android:process: proses per slot diatur masing-masing alias. -->
+        <activity android:name=".SlotActivity" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+
+        <!-- v1.7.12: slot akun 4-10 (index 3-9) — SATU class generik
+             (SlotActivity) lewat activity-alias, satu alias per (site, slot)
+             dengan proses sendiri (":muse4", ":flow5", ...) supaya cookie/
+             storage tiap slot terpisah persis seperti *2/*3. Maks 10 akun
+             per site; "tanpa batas" tidak mungkin karena manifest butuh satu
+             entry per slot. Lihat AccountRouter.slotComponent. -->
+        <activity-alias android:name=".Muse4Activity" android:targetActivity=".SlotActivity" android:process=":muse4" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Muse5Activity" android:targetActivity=".SlotActivity" android:process=":muse5" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Muse6Activity" android:targetActivity=".SlotActivity" android:process=":muse6" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Muse7Activity" android:targetActivity=".SlotActivity" android:process=":muse7" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Muse8Activity" android:targetActivity=".SlotActivity" android:process=":muse8" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Muse9Activity" android:targetActivity=".SlotActivity" android:process=":muse9" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Muse10Activity" android:targetActivity=".SlotActivity" android:process=":muse10" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Flow4Activity" android:targetActivity=".SlotActivity" android:process=":flow4" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Flow5Activity" android:targetActivity=".SlotActivity" android:process=":flow5" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Flow6Activity" android:targetActivity=".SlotActivity" android:process=":flow6" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Flow7Activity" android:targetActivity=".SlotActivity" android:process=":flow7" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Flow8Activity" android:targetActivity=".SlotActivity" android:process=":flow8" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Flow9Activity" android:targetActivity=".SlotActivity" android:process=":flow9" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Flow10Activity" android:targetActivity=".SlotActivity" android:process=":flow10" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gemini4Activity" android:targetActivity=".SlotActivity" android:process=":gemini4" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gemini5Activity" android:targetActivity=".SlotActivity" android:process=":gemini5" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gemini6Activity" android:targetActivity=".SlotActivity" android:process=":gemini6" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gemini7Activity" android:targetActivity=".SlotActivity" android:process=":gemini7" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gemini8Activity" android:targetActivity=".SlotActivity" android:process=":gemini8" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gemini9Activity" android:targetActivity=".SlotActivity" android:process=":gemini9" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gemini10Activity" android:targetActivity=".SlotActivity" android:process=":gemini10" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Google4Activity" android:targetActivity=".SlotActivity" android:process=":google4" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Google5Activity" android:targetActivity=".SlotActivity" android:process=":google5" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Google6Activity" android:targetActivity=".SlotActivity" android:process=":google6" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Google7Activity" android:targetActivity=".SlotActivity" android:process=":google7" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Google8Activity" android:targetActivity=".SlotActivity" android:process=":google8" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Google9Activity" android:targetActivity=".SlotActivity" android:process=":google9" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Google10Activity" android:targetActivity=".SlotActivity" android:process=":google10" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Grok4Activity" android:targetActivity=".SlotActivity" android:process=":grok4" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Grok5Activity" android:targetActivity=".SlotActivity" android:process=":grok5" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Grok6Activity" android:targetActivity=".SlotActivity" android:process=":grok6" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Grok7Activity" android:targetActivity=".SlotActivity" android:process=":grok7" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Grok8Activity" android:targetActivity=".SlotActivity" android:process=":grok8" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Grok9Activity" android:targetActivity=".SlotActivity" android:process=":grok9" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Grok10Activity" android:targetActivity=".SlotActivity" android:process=":grok10" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Dola4Activity" android:targetActivity=".SlotActivity" android:process=":dola4" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Dola5Activity" android:targetActivity=".SlotActivity" android:process=":dola5" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Dola6Activity" android:targetActivity=".SlotActivity" android:process=":dola6" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Dola7Activity" android:targetActivity=".SlotActivity" android:process=":dola7" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Dola8Activity" android:targetActivity=".SlotActivity" android:process=":dola8" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Dola9Activity" android:targetActivity=".SlotActivity" android:process=":dola9" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Dola10Activity" android:targetActivity=".SlotActivity" android:process=":dola10" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gpt4Activity" android:targetActivity=".SlotActivity" android:process=":gpt4" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gpt5Activity" android:targetActivity=".SlotActivity" android:process=":gpt5" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gpt6Activity" android:targetActivity=".SlotActivity" android:process=":gpt6" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gpt7Activity" android:targetActivity=".SlotActivity" android:process=":gpt7" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gpt8Activity" android:targetActivity=".SlotActivity" android:process=":gpt8" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gpt9Activity" android:targetActivity=".SlotActivity" android:process=":gpt9" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
+        <activity-alias android:name=".Gpt10Activity" android:targetActivity=".SlotActivity" android:process=":gpt10" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="false" />
 
         <!-- v1.6.6: FileProvider for the in-app downloads list — the
              system installer / viewer opens files from Downloads /

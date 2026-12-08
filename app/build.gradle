@@ -10,8 +10,8 @@ android {
         applicationId 'com.muse.web'
         minSdk 24
         targetSdk 36
-        versionCode 27
-        versionName '1.7.6'
+        versionCode 34
+        versionName '1.7.13'
     }
 
     flavorDimensions "login"
@@ -50,6 +50,33 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // v1.7.8: RELEASE key — dibuat 2026-12-07 karena v1.7.7
+        // debug-signed kena blok Google Play Protect ("Harmful app
+        // blocked"). Keystore baru di keystore/ai-g-release.keystore
+        // (alias aig-release, RSA 2048, berlaku s/d 2051) — BUKAN
+        // debug key. Password HANYA di local.properties (git-ignored,
+        // JANGAN commit, JANGAN tulis di laporan/chat): kunci
+        // release.storeFile / .storePassword / .keyAlias /
+        // .keyPassword. PENTING: signature BERBEDA dari debug key,
+        // jadi v1.7.8 TIDAK bisa install timpa v1.7.6/v1.7.7 debug —
+        // user harus uninstall dulu. SHA-1 baru (33:8F:41:F8:...)
+        // juga BERBEDA dari debug key (7F:72:39:0A:...) yang
+        // terdaftar di Google Cloud — Google Sign-In akan error 10
+        // sampai SHA-1 baru didaftarkan sebagai Android OAuth client
+        // untuk com.muse.web (+ com.muse.web.sep). JANGAN pernah
+        // ganti key ini lagi: keystore hilang = tidak bisa update
+        // timpa lagi (pelajaran v1.4.2/v1.5).
+        release {
+            def props = new Properties()
+            def propsFile = rootProject.file('local.properties')
+            if (propsFile.exists()) {
+                props.load(new FileInputStream(propsFile))
+            }
+            storeFile rootProject.file(props['release.storeFile'] ?: 'keystore/ai-g-release.keystore')
+            storePassword props['release.storePassword']
+            keyAlias props['release.keyAlias'] ?: 'aig-release'
+            keyPassword props['release.keyPassword']
+        }
     }
 
     buildTypes {
@@ -59,6 +86,7 @@ android {
         }
         release {
             minifyEnabled false
+            signingConfig signingConfigs.release
         }
     }
 

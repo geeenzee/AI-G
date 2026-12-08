@@ -664,7 +664,7 @@ public class LoginActivity extends AppCompatActivity {
             CloudSync.pullAsync(this, (ok, msg) -> {
                 if (ok && msg != null && msg.startsWith("Workspace dipulihkan")) {
                     runOnUiThread(() -> Toast.makeText(this,
-                            msg + " — buka drawer workspace untuk melihat.",
+                            msg + " — lihat di tab Pesan.",
                             Toast.LENGTH_LONG).show());
                 }
             });
@@ -674,7 +674,10 @@ public class LoginActivity extends AppCompatActivity {
 
     private void enterWorkspace(ProfileStore.Profile profile) {
         setBusy(false, null);
-        Intent i = new Intent(this, MainActivity.class);
+        // v1.7.9: masuk ke home baru (Pesan | Kontak | Saya).
+        // v1.7.12: workspace lama (drawer) dihapus; semua pengaturan
+        // ada di tab Saya.
+        Intent i = new Intent(this, HomeActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(i);
         finish();
