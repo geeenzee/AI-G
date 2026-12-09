@@ -730,7 +730,8 @@ public class HomeActivity extends AppCompatActivity {
         }
         final EditText nameInput = new EditText(this);
         nameInput.setHint("Nama grup (mis. Group chat 1)");
-        nameInput.setTextColor(Color.WHITE);
+        // v1.7.14 — dialog AlertDialog default bertema terang: teks ketikan harus gelap (#111827), bukan putih (putih di atas putih tidak kelihatan). Hint #6B7280 tetap.
+        nameInput.setTextColor(Color.parseColor("#111827"));
         nameInput.setHintTextColor(Color.parseColor("#6B7280"));
         nameInput.setPadding(dp(16), dp(12), dp(16), dp(12));
         final boolean[] checked = new boolean[memberLabels.size()];
@@ -989,7 +990,7 @@ public class HomeActivity extends AppCompatActivity {
         rename.setOnClickListener(v -> showRenameDialog(site, index));
         row.addView(rename);
         Button del = iconButton("\uD83D\uDDD1");
-        del.setOnClickListener(v -> showDeleteSessionDialog(site, index));
+        del.setOnClickListener(v -> showDeleteAccountDialog(site, index));
         row.addView(del);
         row.setOnClickListener(v -> AccountRouter.openAccount(this, site.id, index));
         return row;
@@ -1014,7 +1015,8 @@ public class HomeActivity extends AppCompatActivity {
     private void showRenameDialog(final SiteCatalog.Site site, final int index) {
         final EditText input = new EditText(this);
         input.setText(WorkspaceStore.getAccountName(this, site.id, index));
-        input.setTextColor(Color.WHITE);
+        // v1.7.14 — dialog AlertDialog default bertema terang: teks ketikan harus gelap (#111827), bukan putih (putih di atas putih tidak kelihatan). Hint #6B7280 tetap.
+        input.setTextColor(Color.parseColor("#111827"));
         input.setHintTextColor(Color.parseColor("#6B7280"));
         input.setPadding(dp(16), dp(12), dp(16), dp(12));
 
@@ -1120,6 +1122,29 @@ public class HomeActivity extends AppCompatActivity {
                     QuotaStore.clearQuota(this, site.id, index);
                     DebugLog.log(this, "Login", "sesi dihapus: " + name);
                     Toast.makeText(this, "Sesi " + name + " dihapus — silakan login lagi.",
+                            Toast.LENGTH_LONG).show();
+                    renderKontak();
+                    renderPesan();
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    /**
+     * v1.7.14 — 🗑 di Kontak: HAPUS AKUN (slot hilang dari Pesan +
+     * Kontak). Beda dengan "Hapus sesi" (Saya → "Aksi akun"): yang
+     * itu logout saja, slot tetap ada.
+     */
+    private void showDeleteAccountDialog(final SiteCatalog.Site site, final int index) {
+        final String name = WorkspaceStore.getAccountName(this, site.id, index);
+        new AlertDialog.Builder(this)
+                .setTitle("Hapus akun \"" + name + "\"?")
+                .setMessage("Akun ini hilang dari Pesan dan Kontak. Login, nama, "
+                        + "avatar, dan kuotanya ikut terhapus. Akun lain tidak berubah.")
+                .setPositiveButton("Hapus akun", (d, which) -> {
+                    AccountSession.deleteAccount(this, site.id, index);
+                    DebugLog.log(this, "Login", "akun dihapus: " + name);
+                    Toast.makeText(this, "Akun " + name + " dihapus.",
                             Toast.LENGTH_LONG).show();
                     renderKontak();
                     renderPesan();

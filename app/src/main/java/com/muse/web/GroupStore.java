@@ -145,6 +145,63 @@ public final class GroupStore {
         return true;
     }
 
+    /**
+     * v1.7.14 — perbaiki member grup setelah satu akun dihapus.
+     * Member yang menunjuk akun yang dihapus dibuang; member site
+     * yang sama dengan index di atasnya geser turun satu (mengikuti
+     * pergeseran slot), supaya grup tidak mengirim ke akun yang salah.
+     * Grup yang kehabisan member ikut dihapus (beserta pesannya).
+     */
+    public static void fixMembersForDeletedAccount(Context ctx, String siteId, int deletedIndex) {
+        JSONObject root = read(ctx);
+        JSONArray a = root.optJSONArray("groups");
+        if (a == null) return;
+        JSONArray kept = new JSONArray();
+        boolean changed = false;
+        java.util.List<String> emptiedIds = new java.util.ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
+            JSONArray ma = o.optJSONArray("members");
+            if (ma == null) { kept.put(o); continue; }
+            JSONArray nm = new JSONArray();
+            boolean groupChanged = false;
+            for (int j = 0; j < ma.length(); j++) {
+                String m = ma.optString(j);
+                String[] parts = m.split(":");
+                if (parts.length == 2 && siteId.equals(parts[0])) {
+                    try {
+                        int idx = Integer.parseInt(parts[1]);
+                        if (idx == deletedIndex) { groupChanged = true; continue; } // buang
+                        if (idx > deletedIndex) {
+                            nm.put(siteId + ":" + (idx - 1));
+                            groupChanged = true;
+                            continue;
+                        }
+                    } catch (Exception ignored) {}
+                }
+                nm.put(m);
+            }
+            if (nm.length() == 0) {
+                emptiedIds.add(o.optString("id", ""));
+                changed = true;
+                continue;
+            }
+            if (groupChanged) {
+                try { o.put("members", nm); } catch (Exception ignored) {}
+                changed = true;
+            }
+            kept.put(o);
+        }
+        if (!changed) return;
+        putQuiet(root, "groups", kept);
+        JSONObject msgs = root.optJSONObject("groupMessages");
+        if (msgs != null) for (String id : emptiedIds) msgs.remove(id);
+        write(ctx, root);
+        DebugLog.log(ctx, "Grup", "member grup diperbaiki setelah hapus akun "
+                + siteId + ":" + deletedIndex);
+    }
+
     // ---- pesan grup ----
 
     public static final class GroupMsg {

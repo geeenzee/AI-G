@@ -470,3 +470,83 @@ Manifest hasil build v1.7.12 punya 49 `<activity-alias>` (Muse4..10, Flow4..10, 
 2. Instalasi harus langsung masuk TANPA dialog "There was a problem parsing the package".
 3. Buka aplikasi → masuk Home (Pesan). Tab Saya lengkap: PROFIL, DRIVE, PROXY, JARINGAN, UNDUHAN, ZEE, PENGATURAN, LAINNYA.
 4. Slot akun tetap 10/site (tambah akun Muse ke-4 → login → sesi terpisah).
+
+# AI G v1.7.14 — Hapus akun beneran (bukan cuma hapus sesi) + teks dialog yang tidak kelihatan
+
+**Tanggal:** 2026-12-09 · versionCode 35, versionName 1.7.14 · debug-signed (install timpa v1.7.13/v1.7.11/v1.7.10 langsung bisa)
+
+## 1. Yang dilaporkan user
+
+1. **Hapus akun tidak menghilangkan kartu (2026-12-09 02:55 WIB, screenshot Kontak).** User tidak sengaja mengetuk + sehingga akun ke-3 terbuat, lalu menghapusnya lewat 🗑 — tapi kartunya "tetep masih ada" di Kontak (dan Pesan).
+2. **Teks ketikan tidak kelihatan di dialog "Ganti nama akun" (2026-12-09 03:04 WIB).** Kolom ketik nama di dialog itu putih DAN tulisannya putih, jadi nama yang diketik tidak kelihatan. Dialog AlertDialog default bertema terang, tapi `input.setTextColor(Color.WHITE)`.
+
+## 2. Akar masalah (dicek langsung di source)
+
+1. Tombol 🗑 di baris akun Kontak (`HomeActivity.java` ~992) memanggil `showDeleteSessionDialog` — dialog "Hapus sesi" yang hanya menghapus SESI (logout): `AccountSession.deleteAccountDataDir` + `QuotaStore.clearQuota`. Jumlah slot di `WorkspaceStore` TIDAK berkurang, jadi kartu akun TETAP tampil di Kontak dan Pesan. Hapus sesi ≠ hapus akun.
+2. `input.setTextColor(Color.WHITE)` di `showRenameDialog` (~1019) dan `nameInput.setTextColor(Color.WHITE)` di dialog "Buat grup chat" (~734) — keduanya dialog terang, jadi teks putih di atas putih tidak terbaca. Bug yang sama di dua tempat.
+
+## 3. Perbaikan
+
+### 3a. Hapus akun (baru) — dipisah dari hapus sesi
+
+- 🗑 di Kontak sekarang memanggil dialog BARU `showDeleteAccountDialog` (HomeActivity ~1137): judul `Hapus akun "<nama>"?`, pesan jelas (akun hilang dari Pesan + Kontak; login, nama, avatar, kuota ikut terhapus), tombol positif "Hapus akun".
+- Saya → "Aksi akun" TETAP memanggil dialog hapus sesi yang lama (logout saja, slot tetap ada). Perilakunya tidak diubah.
+- Implementasi: `AccountSession.deleteAccount(ctx, siteId, index)` (baru) — urutannya penting:
+  1. Hapus data slot yang dihapus dulu (supaya jalur tujuan pergeseran kosong): sesi (`wipeSlot` — dir WebView + snapshot cookie; index 0 pakai flag `setClearOnOpen` karena dir "main" dipakai bersama semua akun-1, JANGAN dihapus), avatar (`AvatarStore.deleteAvatar`), nama custom (`setAccountName(..., null)`), kuota (`QuotaStore.clearQuota`).
+  2. Geser slot di atasnya turun satu (`moveSlot`, ascending): dir WebView di-rename (mis. `app_webview_muse3` → `app_webview_muse2`), snapshot cookie, flag clear-on-open, nama mentah (`WorkspaceStore.moveAccountName` — baru; hanya nama mentah yang dipindah, kalau slot asal tidak punya nama custom maka nama custom tujuan ikut dihapus supaya tidak tertulis nama default slot asal yang angkanya salah), kuota (`QuotaStore.moveQuota` — baru), avatar (rename file, fallback salin).
+  3. `count--` via `setAccountCount`; active mengikuti akunnya (kalau active di atas slot yang dihapus → turun satu; kalau active adalah slot yang dihapus → clamp ke count baru).
+  4. Member grup diperbaiki (`GroupStore.fixMembersForDeletedAccount` — baru): member yang menunjuk akun yang dihapus dibuang, member site sama dengan index di atasnya geser turun satu; grup yang kehabisan member ikut dihapus beserta pesannya.
+- Kasus khusus pergeseran ke slot 0 (hapus akun-1): sesi TIDAK BISA dipindah ke dir "main" (dipakai bersama semua akun-1) — akun yang geser ke slot 0 login lagi (nama + avatar tetap), dan `setClearOnOpen(site, 0)` memastikan sesi akun-1 lama tidak bocor ke akun itu. Kuotanya dianggap basi dan dihapus.
+- Kalau rename dir WebView gagal (mis. proses slot tujuan masih hidup): sumber dihapus saja — akun login lagi, tapi TIDAK BOLEH ada sesi yang nyasar ke slot yang salah.
+- `renderPesan()` dan `renderKontak()` tidak diubah: keduanya membaca `getAccountCount` secara fresh dan `onResume` me-render ulang, jadi begitu count berkurang kedua tab otomatis benar.
+
+### 3b. Teks dialog yang tidak kelihatan
+
+- Dialog "Ganti nama akun": `input.setTextColor` putih → `#111827` (gelap). Hint `#6B7280` tetap.
+- Dialog "Buat grup chat": `nameInput.setTextColor` putih → `#111827` (bug yang sama).
+- TIDAK diubah (memang sudah benar): `proxyField` (~1494, background field #374151 gelap jadi teks putih benar) dan kotak Search (~261, di UI gelap).
+
+### 3c. KOREKSI — instruksi warna tombol sebelumnya DIBATALKAN karena salah tafsir
+
+Instruksi pertama (2026-12-09 02:57 WIB) menyuruh tombol "Ganti Avatar" diganti warnanya dari teal `#0F766E` ke hijau `#22C55E` — perubahan itu sempat dibuat, lalu DIBATALKAN oleh koreksi user (2026-12-09 03:04 WIB): user tidak pernah minta tombol itu diganti warna; yang dimaksud adalah kolom ketik nama yang tidak kelihatan. Tombol "Ganti Avatar" KEMBALI ke teal `#0F766E` seperti semula (terverifikasi di source, baris ~1038). Tombol "Hapus Avatar" (`#374151` abu-abu) tidak pernah diubah.
+
+### 3d. Yang tidak diubah
+
+Slot 10/site, avatar custom, Saya (PROXY/UNDUHAN/dll.), top bar, video-temp, hapus sesi di "Aksi akun" — semua tetap. `app/build.gradle`: versionCode 34 → 35, versionName '1.7.13' → '1.7.14'.
+
+## 4. Build + verifikasi (2x, aturan user "Kudu verif 2x")
+
+### Insiden build
+
+- Build pertama (Gradle, kedua flavor) terputus di tengah jalan karena runtime restart (~46 detik berjalan, tidak ada hasil akhir yang terkonfirmasi). Log-nya kosong dan TIDAK ADA APK v1.7.14 yang dihasilkan — jadi build diulang dari awal setelah memastikan semua edit source masih utuh (terverifikasi lewat grep: `deleteAccount`, `moveAccountName`, versionCode 35, avatar `#22C55E` di baris 1037 waktu itu).
+- Build kedua (sebelum koreksi warna) sempat berjalan lalu DIHENTIKAN (kill) karena koreksi user 03:04 WIB datang di tengah build — mengedit source saat kompilasi berjalan berisiko menghasilkan APK campuran. Setelah koreksi diterapkan dan diverifikasi, build ketiga dijalankan sampai selesai.
+- Perintah: `cd ~/workspace/muse-web-wrapper && HOME=/root JAVA_HOME=/home/hatch/jdk17 JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true -Djava.net.preferIPv6Addresses=false" /home/hatch/gradle-8.9/bin/gradle --no-daemon assembleCombinedDebug assembleSeparatedDebug` — **BUILD SUCCESSFUL in 1m 35s** (66 actionable tasks: 17 executed, 49 up-to-date).
+- Catatan: tidak ada task copy di build.gradle — APK hasil build ada di `app/build/outputs/apk/<flavor>/debug/` dan disalin manual ke `output/` dengan nama `MuseWeb-v1.7.14-*.apk` (praktik yang sama seperti v1.7.13). Jam file di VM adalah UTC (20:07 UTC = 03:07 WIB).
+
+### Lapis 1 (builder)
+
+- Combined: `output/MuseWeb-v1.7.14-combined-arm64-v8a-debug.apk`, 9.804.934 byte (9,35 MB), SHA-256 `1b18188f976f5a1b0220755843093ecb2787847f26d6d208972be6a652a5ddbc`, package `com.muse.web`, versionCode 35, versionName 1.7.14, minSdk 24.
+- Separated: `output/MuseWeb-v1.7.14-separated-arm64-v8a-debug.apk`, 9.809.770 byte (9,36 MB), SHA-256 `905435e5098ef2925d9d075e5a7984f9eff8535f19eb114a91b2175fdc81e98f`, package `com.muse.web.sep`, versionCode 35, versionName 1.7.14, minSdk 24.
+- `unzip -t`: OK di kedua APK. `apksigner verify`: OK di kedua APK (v2, debug).
+- `verify-manifest.py`: **SEMUA CEK LOLOS di kedua APK** — `.SlotActivity` dideklarasikan; semua 49 alias targetActivity-nya resolve; tidak ada nama ganda; unzip + apksigner OK.
+- Kode baru terkonfirmasi ADA di dalam APK (strings di `classes3.dex` kedua APK): `deleteAccount`, `fixMembersForDeletedAccount`, `moveAccountName`, string `"Hapus akun"`, `"#111827"`; `deleteAccountDataDir` (hapus sesi, Saya) tetap ada.
+- Wiring terverifikasi di source: Kontak 🗑 (baris 992) → `showDeleteAccountDialog` (1137); Saya "Aksi akun" (1109) → `showDeleteSessionDialog` (1113) tidak berubah; "Ganti Avatar" kembali `#0F766E` (1038); "Hapus Avatar" tetap `#374151` (1049); input rename (1019) dan input grup (734) `#111827`; proxyField dan Search tidak disentuh.
+- Penalaran alur hapus akun (uji kode, bukan di HP):
+  - **A — hapus akun ke-3 (kasus user):** Muse count=3, hapus index 2 → dir `app_webview_muse3` + snapshot + avatar + nama + kuota dihapus, tidak ada pergeseran, count→2, active clamp → kartu hilang dari Pesan + Kontak. ✓
+  - **B — hapus akun tengah:** count=3, hapus index 1 → slot 2 geser ke 1 (dir di-rename `muse3`→`muse2`, snapshot/nama/kuota/avatar pindah), count→2, active mengikuti → akun #3 tampil sebagai #2 dengan nama/avatar/sesi yang benar, tidak tertukar. ✓
+  - **C — hapus akun-1:** count=2, hapus index 0 → flag clear-on-open untuk Muse-0 (sesi akun-1 lama tidak bocor), slot 1 geser ke 0 (nama + avatar pindah, sesi dihapus → login lagi), count→1. ✓
+  - **D — hapus satu-satunya akun:** count=1, hapus index 0 → count→0, member grup yang menunjuk akun itu dibuang, grup yang kosong ikut dihapus. ✓
+
+### Lapis 2 (parent — cek ulang dari laporan ini)
+
+- Path APK + ukuran + SHA-256 kedua flavor: lihat di atas (lapis 1).
+- Hasil `verify-manifest.py`: SEMUA CEK LOLOS di kedua APK (49/49 alias resolve).
+- Yang belum dites: SEMUA alur hapus akun di atas baru diuji lewat penalaran kode — BELUM dites di HP (tidak bisa install dari VM). TIDAK di-install ke HP. TIDAK di-upload. Multi Agen, Real G, Tauri TIDAK disentuh.
+
+## 5. Cara tes di HP
+
+1. Install timpa v1.7.13 (sama-sama debug — tidak perlu uninstall).
+2. **Hapus akun ke-3 (kasus user):** Kontak → tambah akun ke-3 (mis. Muse AI 3) → ketuk 🗑 di kartunya → dialog "Hapus akun ..." → ketuk "Hapus akun" → kartu harus HILANG dari Kontak DAN Pesan (cek kedua tab).
+3. **Pergeseran (opsional):** tambah 3 akun Muse → hapus yang tengah (AI 2) → akun AI 3 harus tampil sebagai AI 2 dengan nama/avatar yang benar, tidak tertukar.
+4. **Hapus sesi tetap ada:** Saya → "Aksi akun" → pilih akun → dialog "Hapus sesi" (logout saja, kartu akun TETAP ada).
+5. **Teks dialog terbaca:** Kontak → ✎ di satu akun → ketik nama di dialog "Ganti nama akun" → tulisan harus GELAP dan terbaca (bukan putih). Buat grup chat → ketik nama grup → sama, harus terbaca. Tombol "Ganti Avatar" tetap teal seperti dulu.

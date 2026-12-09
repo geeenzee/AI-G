@@ -77,6 +77,21 @@ public final class QuotaStore {
         prefs(ctx).edit().remove(quotaKey(siteId, index)).apply();
     }
 
+    /**
+     * v1.7.14 — pindahkan kuota tersimpan dari slot `from` ke slot
+     * `to` (saat hapus akun lalu slot di atasnya geser turun).
+     * Kalau slot asal tidak punya kuota, kuota slot tujuan ikut dihapus.
+     */
+    public static void moveQuota(Context ctx, String siteId, int from, int to) {
+        if (from == to) return;
+        String raw = prefs(ctx).getString(quotaKey(siteId, from), null);
+        SharedPreferences.Editor e = prefs(ctx).edit();
+        if (raw == null) e.remove(quotaKey(siteId, to));
+        else e.putString(quotaKey(siteId, to), raw);
+        e.remove(quotaKey(siteId, from));
+        e.apply();
+    }
+
     /** "8 Des 22:13" — label kapan kuota terakhir berhasil dicek (0 = belum pernah). */
     public static String formatFetchedAt(long ms) {
         if (ms <= 0) return "";

@@ -383,6 +383,22 @@ public final class WorkspaceStore {
         markDirty(ctx);
     }
 
+    /**
+     * v1.7.14 — pindahkan nama custom akun dari slot `from` ke slot
+     * `to` (saat hapus akun lalu slot di atasnya geser turun).
+     * Hanya nama MENTAH yang dipindah: kalau slot asal tidak punya
+     * nama custom, nama custom slot tujuan ikut dihapus (kembali ke
+     * default "&lt;Short&gt; AI &lt;n&gt;" — JANGAN menulis nama default
+     * slot asal ke slot tujuan, angkanya jadi salah).
+     */
+    public static void moveAccountName(Context ctx, String siteId, int from, int to) {
+        if (from == to) return;
+        String raw = readAcctFile(ctx, "name_" + siteId + "_" + from);
+        if (raw == null) raw = prefs(ctx).getString(accountNameKey(siteId, from), null);
+        setAccountName(ctx, siteId, to, raw);
+        setAccountName(ctx, siteId, from, null);
+    }
+
     /** Active account slot index for a site (default 0 = account 1). Fresh read (see v1.5.1 note above). */
     public static int getActiveAccount(Context ctx, String siteId) {
         int fromFile = readAcctInt(ctx, "active_" + siteId, -1);
